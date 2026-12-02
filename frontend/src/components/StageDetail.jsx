@@ -56,3 +56,41 @@ const DUP_TIER = {
 };
 const DOC_TYPE = { invoice: "Invoice", credit_note: "Credit note", purchase_order: "Purchase order", receipt: "Receipt", quote: "Quote", other: "Not an invoice" };
 
+function Section({ title, children }) {
+  return (
+    <div>
+      <div className="section-title">{title}</div>
+      {children}
+    </div>
+  );
+}
+
+function Trace({ trace }) {
+  const tech = useTech();
+  if (!trace || !tech) return null;
+  return (
+    <details className="disclosure">
+      <summary>
+        <Bot size={14} /> LLM call · <span className="mono">{trace.model}</span>
+        {trace.fallback_used && <Chip tone="warning">fallback from {trace.requested_model}</Chip>}
+        <span className="spacer" />
+        <span className="muted small">
+          {ms(trace.latency_ms)} · {trace.prompt_tokens}+{trace.completion_tokens} tokens · {trace.attempts} attempt(s)
+        </span>
+      </summary>
+      <div className="body stack">
+        {trace.reasoning_text && (
+          <div>
+            <div className="section-title">Model reasoning (parsed)</div>
+            <pre className="code">{trace.reasoning_text}</pre>
+          </div>
+        )}
+        <div>
+          <div className="section-title">Raw JSON output</div>
+          <pre className="code">{trace.raw_json}</pre>
+        </div>
+      </div>
+    </details>
+  );
+}
+
