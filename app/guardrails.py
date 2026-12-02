@@ -190,3 +190,86 @@ def token_overlap(needle: str, haystack_lower: str) -> float:
     return sum(1 for t in toks if t in hay) / len(toks)
 
 
+def ground_invoice(extracted: ExtractedInvoice, doc: DocumentIngestResult) -> list[GroundingCheck]:
+    """Trace every extracted value back to the source text. Values the model normalised (dates)
+    get 'normalized'; values that cannot be found get 'not_found'."""
+    source = f"{doc.raw_text}\n{doc.tables_text}"
+    blob = digits_blob(source)
+    lower = source.lower()
+    alnum = alnum_upper(source)
+    checks: list[GroundingCheck] = []
+
+    def ident(field: str, value: Optional[str], critical: bool) -> None:
+        if not value:
+            checks.append(GroundingCheck(field=field, value=value, status="skipped", critical=critical, note="not extracted"))
+            return
+        key = alnum_upper(value)
+        if key and key in alnum:
+            # find a readable evidence window: first 4 alnum chars as anchor
+            m = re.search(re.escape(value), source, re.I) or re.search(re.escape(value[:4]), source, re.I)
+            ev = _snippet(source, m.start(), m.end(), 35) if m else value
+            checks.append(GroundingCheck(field=field, value=value, status="verified", critical=critical, evidence=ev))
+        else:
+            checks.append(GroundingCheck(
+                field=field, value=value, status="not_found", critical=critical,
+                note="value does not appear in the document text — possible hallucination or OCR error",
+            ))
+
+    def amount(field: str, value: Optional[float], critical: bool) -> None:
+        if value is None:
+            checks.append(GroundingCheck(field=field, value=None, status="skipped", critical=critical, note="not extracted"))
+            return
+        if abs(float(value)) < 0.005:
+            checks.append(GroundingCheck(field=field, value=value, status="skipped", critical=False, note="zero value"))
+            return
+        m = _find_number(value, blob)
+        if m:
+            checks.append(GroundingCheck(field=field, value=value, status="verified", critical=critical,
+                                         evidence=_snippet(blob, m.start(), m.end(), 35)))
+        else:
+            checks.append(GroundingCheck(
+                field=field, value=value, status="not_found", critical=critical,
+                note="number not printed on the document (model may have computed or invented it)",
+            ))
+
+    def date(field: str, value: Optional[str]) -> None:
+        if not value:
+            checks.append(GroundingCheck(field=field, value=value, status="skipped", note="not extracted"))
+            return
+        for var in _date_variants(value):
+            i = lower.find(var.lower())
+            if i >= 0:
+                checks.append(GroundingCheck(field=field, value=value, status="verified",
+                                             evidence=_snippet(source, i, i + len(var), 30)))
+                return
+        checks.append(GroundingCheck(field=field, value=value, status="normalized",
+                                     note="date format differs from the document; accepted as normalised"))
+
+    # Vendor name: token overlap (≥ 85%) like the davs-dynamics quote check
+    if extracted.vendor_name:
+        ov = token_overlap(extracted.vendor_name, lower)
+        checks.append(GroundingCheck(
+            field="vendor_name", value=extracted.vendor_name,
+            status="verified" if ov >= 0.85 else "not_found", critical=True,
+            note=f"{ov:.0%} of name tokens found in document",
+        ))
+    else:
+        checks.append(GroundingCheck(field="vendor_name", value=None, status="skipped", critical=True, note="not extracted"))
+
+    ident("invoice_number", extracted.invoice_number, critical=True)
+    ident("po_number_explicit", extracted.po_number_explicit, critical=True)
+    ident("vendor_tax_id", extracted.vendor_tax_id, critical=False)
+    ident("remit_bank_account", extracted.remit_bank_account, critical=True)
+    date("invoice_date", extracted.invoice_date)
+    amount("total_amount", extracted.total_amount, critical=True)
+    amount("subtotal", extracted.subtotal, critical=False)
+    amount("tax_amount", extracted.tax_amount, critical=False)
+    amount("shipping_or_fees", extracted.shipping_or_fees, critical=False)
+    for i, li in enumerate(extracted.line_items, start=1):
+        amount(f"line_{i}.line_total", li.line_total, critical=False)
+        amount(f"line_{i}.unit_price", li.unit_price, critical=False)
+    return checks
+
+
+# ── 4. Output verification for the explanation LLM ───────────────────────────────────
+
