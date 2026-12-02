@@ -28,3 +28,35 @@ def get_ocr_engine() -> RapidOCR:
     return _OCR_ENGINE
 
 
+def _deskew_image(bgr_img: np.ndarray) -> tuple[np.ndarray, float]:
+    """Detect minor scan tilt (-12 to +12 deg) and deskew cleanly for higher OCR accuracy."""
+    gray = cv2.cvtColor(bgr_img, cv2.COLOR_BGR2GRAY)
+    blur = cv2.GaussianBlur(gray, (5, 5), 0)
+    _, thresh = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    coords = np.column_stack(np.where(thresh > 0))
+    if len(coords) < 200:
+        return bgr_img, 0.0
+
+    rect = cv2.minAreaRect(coords[:, ::-1].astype(np.float32))
+    angle = rect[-1]
+    if angle < -45:
+        angle = 90 + angle
+    elif angle > 45:
+        angle = angle - 90
+
+    if abs(angle) < 0.35 or abs(angle) > 12.0:
+        return bgr_img, 0.0
+
+    h, w = bgr_img.shape[:2]
+    center = (w // 2, h // 2)
+    rot_mat = cv2.getRotationMatrix2D(center, angle, 1.0)
+    rotated = cv2.warpAffine(
+        bgr_img,
+        rot_mat,
+        (w, h),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    return rotated, round(float(angle), 2)
+
+
