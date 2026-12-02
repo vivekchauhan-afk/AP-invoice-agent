@@ -92,3 +92,178 @@ export default function App() {
   return <Workspace key={user.username} user={user} onSignOut={signOut} theme={theme} setTheme={setTheme} />;
 }
 
+function Workspace({ user, onSignOut, theme, setTheme }) {
+  const isReviewer = user.role === "reviewer";
+  const nav = NAV[user.role] || NAV.clerk;
+  const [page, setPage] = useState(readHash(nav));
+  const [health, setHealth] = useState(null);
+  const [dash, setDash] = useState(null);
+  const [run, setRun] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [model, setModel] = useState("openai/gpt-oss-120b");
+  const [effort, setEffort] = useState("medium");
+  const [toast, setToast] = useState(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [tech, setTech] = useState(store.get("tech") === "1");
+  useEffect(() => { store.set("tech", tech ? "1" : "0"); }, [tech]);
+
+  useEffect(() => {
+    const onHash = () => setPage(readHash(nav));
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [nav]);
+  const go = (p) => { window.location.hash = `/${p}`; setPage(p); };
+
+  const notify = useCallback((msg) => {
+    const text = friendlyError(msg);
+    setToast(text);
+    setTimeout(() => setToast((t) => (t === text ? null : t)), 4500);
+  }, []);
+
+  const refresh = useCallback(() => {
+    api.dashboard().then(setDash).catch((e) => notify(`Dashboard: ${e.message}`));
+    setRefreshKey((k) => k + 1);
+  }, [notify]);
+
+  useEffect(() => {
+    api.health().then(setHealth).catch(() => setHealth({ status: "down" }));
+    refresh();
+    const linked = hashParam("run");
+    if (linked) openRun(linked);
+  }, [refresh]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keep the list fresh, so when an admin approves/rejects a held invoice the user sees it without reloading.
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") api.dashboard().then(setDash).catch(() => {});
+    }, 10000);
+    return () => clearInterval(t);
+  }, []);
+
+  const defs = health?.stages || [];
+  const labels = health?.reason_labels || {};
+
+  const startRun = async ({ sample, file }) => {
+    if (busy) return;
+    setBusy(true);
+    go("process");
+    setRun({ stages: {}, result: null, error: null, startedAt: Date.now(), filename: file ? file.name : sample, runId: null, model, pdfUrl: pdfUrlFor(null, sample) });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    try {
+      await streamRun({ sample, file, model, effort }, (type, data) => {
+        setRun((prev) => {
+          if (!prev) return prev;
+          if (type === "run_started") return { ...prev, runId: data.run_id };
+          if (type === "stage") {
+            const next = { ...prev, stages: { ...prev.stages, [data.stage_key]: data } };
+            if (data.stage_key === "ingest" && data.payload && !next.pdfUrl) next.pdfUrl = pdfUrlFor(data.payload);
+            return next;
+          }
+          if (type === "completed") return { ...prev, result: data };
+          if (type === "pipeline_error") return { ...prev, error: data.error };
+          return prev;
+        });
+      });
+    } catch (e) {
+      setRun((prev) => (prev ? { ...prev, error: e.message } : prev));
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  };
+
+  const openRun = async (runId) => {
+    try {
+      const r = await api.run(runId);
+      const res = { ...r.result, review_status: r.review_status, reviewed_by: r.reviewed_by, review_note: r.review_note };
+      const stages = Object.fromEntries((res.stages || []).map((s) => [s.stage_key, s]));
+      setRun({ stages, result: res, error: null, startedAt: null, filename: r.filename, runId: r.run_id, model: r.model_used, pdfUrl: pdfUrlFor(res.document) });
+      window.location.hash = `/process?run=${encodeURIComponent(r.run_id)}`; // shareable deep link
+      setPage("process");
+      window.scrollTo({ top: 0 });
+    } catch (e) {
+      notify(String(e.message).startsWith("404") ? "That invoice isn't available to your account." : e.message);
+    }
+  };
+
+  const resetDemo = async () => {
+    if (!window.confirm("Reset the demo? This clears all runs, review decisions and PO balances back to the seeded state.")) return;
+    try {
+      await api.reset();
+      setRun(null);
+      refresh();
+      notify("Demo data reset to the seeded baseline.");
+    } catch (e) {
+      notify(e.message);
+    }
+  };
+
+  const pending = dash?.metrics?.pending_review_count || 0;
+  const ok = health?.status === "ok" && health?.groq_configured;
+
+  return (
+    <TechContext.Provider value={tech}>
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-mark"><Zap size={18} /></div>
+          <div><div className="brand-name">AP Invoice Agent</div><div className="brand-sub">PDF → reasoned decision</div></div>
+        </div>
+        {nav.map(([key, label, Icon]) => (
+          <button key={key} className={`nav-item ${page === key ? "active" : ""}`} onClick={() => go(key)}>
+            <Icon size={17} /> {label}
+            {key === "review" && pending > 0 && <span className="count">{pending}</span>}
+          </button>
+        ))}
+        <div className="sidebar-foot">
+          <div className="user-box">
+            <div className="user-avatar" aria-hidden>{initials(user.display_name)}</div>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontWeight: 600, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{user.display_name}</div>
+              <span className={`role-pill ${user.role}`}>{user.role_label}</span>
+            </div>
+            <button className="btn ghost sm" onClick={onSignOut} title="Log out" aria-label="Log out" style={{ padding: 6 }}><LogOut size={15} /></button>
+          </div>
+          <div className="row"><span className={`dot ${ok ? "ok" : "bad"}`} /> {ok ? "AI connected" : "AI not configured (.env)"}</div>
+          {tech && health?.models && (
+            <div style={{ marginTop: 8, lineHeight: 1.6 }}>
+              <div>Extract · <span className="mono">{health.models.extraction.replace("openai/", "")}</span></div>
+              <div>Explain · <span className="mono">{health.models.explanation.replace("openai/", "")}</span></div>
+              <div>Guard · <span className="mono">{health.models.guard.replace("openai/", "")}</span></div>
+            </div>
+          )}
+          <label className="switch small" style={{ marginTop: 10 }} title="Show rule IDs, model names, raw AI output and scoring details">
+            <input type="checkbox" checked={tech} onChange={(e) => setTech(e.target.checked)} />
+            <Code2 size={14} /> Technical details
+          </label>
+          <button className="btn ghost sm" style={{ marginTop: 6, paddingLeft: 0 }}
+            onClick={() => setTheme(theme === "dark" ? "light" : theme === "light" ? "auto" : "dark")}>
+            {theme === "dark" ? <Moon size={14} /> : <Sun size={14} />} Theme: {theme}
+          </button>
+        </div>
+      </aside>
+
+      <main className="main">
+        <div className="topbar">
+          <div className="who">
+            <div className="user-avatar" aria-hidden style={{ width: 28, height: 28, fontSize: 11.5 }}>{initials(user.display_name)}</div>
+            <span><b>{user.display_name}</b> <span className="muted">· {isReviewer ? "Admin dashboard" : "User dashboard"}</span></span>
+          </div>
+          <button className="btn sm" onClick={onSignOut} title="Log out"><LogOut size={14} /> Log out</button>
+        </div>
+        {page === "process" && (
+          <ProcessPage defs={defs} samples={dash?.samples || []} run={run} busy={busy} onRun={startRun}
+            onGoReview={isReviewer ? () => go("review") : undefined}
+            model={model} setModel={setModel} effort={effort} setEffort={setEffort} />
+        )}
+        {page === "dashboard" && <DashboardPage dash={dash} reasonLabels={labels} onOpenRun={openRun} user={user} />}
+        {page === "review" && isReviewer && <ReviewPage labels={labels} notify={notify} onChanged={refresh} onOpenRun={openRun} user={user} />}
+        {page === "ledger" && <LedgerPage refreshKey={refreshKey} notify={notify} />}
+        {page === "eval" && isReviewer && <EvalPage notify={notify} />}
+        {page === "rules" && isReviewer && <RulesPage notify={notify} onReset={resetDemo} />}
+      </main>
+      {toast && <div className="toast" role="status">{toast}</div>}
+    </div>
+    </TechContext.Provider>
+  );
+}
