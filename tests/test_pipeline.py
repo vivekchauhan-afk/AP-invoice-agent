@@ -312,3 +312,18 @@ class TestDecisionPriority(unittest.TestCase):
         self.assertEqual((code, reasons[0]), ("HOLD_FOR_REVIEW", "PROMPT_INJECTION"))
 
 
+class TestExplanationFactCheck(unittest.TestCase):
+    def test_typographic_hyphen_is_not_a_made_up_number(self):
+        # Live bug: the model wrote INV‑VPM‑302 (U+2011); json.dumps escaped it to "‑302" and the fact-check
+        # reported a phantom number 2011302, discarding a correct explanation.
+        from app.pipeline import _clean_llm_text, explanation_prose
+        from app.guardrails import unverified_numbers
+        expl = {"executive_summary": "Invoice INV‑VPM‑302 is $2,500.00 over.", "reasoning_bullets": [],
+                "recommended_next_action": "Review.",
+                "communication_draft": {"recipient": "a@b.c", "subject": "INV‑VPM‑302", "body": "INV‑VPM‑302"}}
+        facts = '{"invoice_number": "INV-VPM-302", "variance": 2500.0}'
+        self.assertEqual(unverified_numbers(explanation_prose(expl), facts), [])
+        cleaned = _clean_llm_text(expl)
+        self.assertEqual(cleaned["communication_draft"]["subject"], "INV-VPM-302")  # searchable plain hyphens
+
+
