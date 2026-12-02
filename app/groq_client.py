@@ -339,3 +339,57 @@ class GroqInvoiceLLM:
         )
         return LLMExplanation(**parsed), trace
 
+    def classify_injection(self, text: str) -> tuple[str, str, Optional[LLMCallTrace]]:
+        """Second-layer injection classifier. Fail-open: errors/rate limits return 'skipped'/'error'
+        and the deterministic regex layer still applies."""
+        start = time.perf_counter()
+        sample = _compact(text)[:3500]
+        resp = None
+        for attempt in range(2):
+            try:
+                resp = self.client.chat.completions.create(
+                    model=settings.groq_guard_model,
+                    messages=[
+                        {"role": "system", "content": INJECTION_POLICY},
+                        {"role": "user", "content": f"<invoice_text>\n{sample}\n</invoice_text>"},
+                    ],
+                    temperature=0.0,
+                    max_completion_tokens=600,
+                    reasoning_effort="low",
+                    response_format={"type": "json_object"},
+                )
+                break
+            except RateLimitError as exc:
+                wait = 6.0
+                try:
+                    wait = float(exc.response.headers.get("retry-after", "6"))
+                except (TypeError, ValueError, AttributeError):
+                    pass
+                if attempt == 0 and wait <= 8.0:  # one short wait, then fail open
+                    time.sleep(wait)
+                    continue
+                return "skipped", "Classifier rate-limited (2k TPM); regex + hidden-text layers still applied.", None
+            except Exception as exc:  # noqa: BLE001 — fail-open by design
+                return "error", f"Classifier unavailable ({type(exc).__name__}); regex layer still applied.", None
+        if resp is None:
+            return "skipped", "Classifier rate-limited; regex + hidden-text layers still applied.", None
+        content = resp.choices[0].message.content or "{}"
+        usage = getattr(resp, "usage", None)
+        trace = LLMCallTrace(
+            stage="injection_classifier",
+            model=settings.groq_guard_model,
+            requested_model=settings.groq_guard_model,
+            reasoning_effort="low",
+            latency_ms=int((time.perf_counter() - start) * 1000),
+            prompt_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
+            completion_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
+            reasoning_text=getattr(resp.choices[0].message, "reasoning", None),
+            raw_json=content,
+        )
+        try:
+            data = json.loads(content)
+            violation = int(data.get("violation", 0)) == 1
+            rationale = str(data.get("rationale") or data.get("category") or "")
+        except (json.JSONDecodeError, ValueError, TypeError):
+            return "error", "Classifier returned malformed output; regex layer still applied.", trace
+        return ("flagged" if violation else "clean"), rationale, trace
