@@ -327,3 +327,30 @@ class TestExplanationFactCheck(unittest.TestCase):
         self.assertEqual(cleaned["communication_draft"]["subject"], "INV-VPM-302")  # searchable plain hyphens
 
 
+class TestDuplicateAfterAdminReject(unittest.TestCase):
+    def test_corrected_resend_of_rejected_invoice_is_not_a_duplicate(self):
+        db = _temp_db()
+        db.save_run({
+            "run_id": "RUN-REJ-1", "created_at": "2026-12-01T10:00:00Z", "filename": "x.pdf", "file_path": "",
+            "file_sha256": "sha-rej-1", "is_seeded_history": 0, "vendor_id": "VND-1002",
+            "vendor_name_extracted": "Vanguard", "invoice_number": "INV-VPM-777", "invoice_number_norm": "VPM777",
+            "invoice_date": "2026-11-20", "po_number": "PO-2026-0425", "currency": "USD", "subtotal_amount": None,
+            "tax_amount": None, "total_amount": None, "extraction_method": "digital_text",
+            "decision": "HOLD_FOR_REVIEW", "decision_label": "Held", "severity": "warning", "executive_summary": "",
+            "savings_protected": 0, "processing_ms": 1, "model_used": "t", "reason_codes_json": "[]",
+            "review_status": "PENDING", "submitted_by": "clerk", "result_json": "{}",
+        })
+        inv = ExtractedInvoice(vendor_name="Vanguard Precision Manufacturing LLC", invoice_number="INV-VPM-777-R",
+                               invoice_date="2026-11-22", total_amount=900.0)
+        vm, _ = resolve_vendor(inv, db.list_vendors())
+        # while the original is still pending, the re-send IS a duplicate (and a NULL prior total must not crash)
+        res, _ = check_duplicates(inv, vm, None, db.find_active_invoices_for_duplicate_check(), BusinessRulesConfig())
+        self.assertTrue(res.is_duplicate)
+        # once the admin rejects the original, the vendor's corrected re-send goes through normally
+        db.review_run("RUN-REJ-1", "reject", "AP Admin", "wrong amount, please re-issue")
+        res, _ = check_duplicates(inv, vm, None, db.find_active_invoices_for_duplicate_check(), BusinessRulesConfig())
+        self.assertFalse(res.is_duplicate)
+
+
+if __name__ == "__main__":
+    unittest.main()
