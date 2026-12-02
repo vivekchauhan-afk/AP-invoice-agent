@@ -347,3 +347,25 @@ class LedgerDB:
                 {"reason_codes_json": "[]", "review_status": "NOT_REQUIRED", "submitted_by": None, **record},
             )
 
+    def review_run(self, run_id: str, action: str, reviewer: str, note: str) -> Optional[dict[str, Any]]:
+        """Human-in-the-loop resolution of a HOLD. Approving draws down the PO balance."""
+        run = self.get_run(run_id)
+        if not run:
+            return None
+        if run["decision"] != "HOLD_FOR_REVIEW" or run["review_status"] != "PENDING":
+            raise ValueError(f"Run {run_id} is not awaiting review (status {run['review_status']}).")
+        status = "APPROVED" if action == "approve" else "REJECTED"
+        with self.connect() as conn:
+            # "AND review_status = 'PENDING'" makes this atomic: a double-click or two tabs can't both succeed
+            # (which would draw the PO balance down twice).
+            updated = conn.execute(
+                "UPDATE invoice_runs SET review_status = ?, reviewed_by = ?, review_note = ?, reviewed_at = ? "
+                "WHERE run_id = ? AND review_status = 'PENDING'",
+                (status, reviewer, note, utc_now_iso(), run_id),
+            ).rowcount
+        if not updated:
+            raise ValueError(f"Run {run_id} was already reviewed.")
+        if status == "APPROVED" and run.get("po_number") and run.get("total_amount"):
+            self.record_po_draw(run["po_number"], float(run["total_amount"]))
+        return self.get_run(run_id)
+
