@@ -839,3 +839,104 @@ REASON_LABELS = {
 }
 
 
+def _status(all_checks: list[RuleCheck], rule_id: str) -> Optional[str]:
+    statuses = [c.status for c in all_checks if c.rule_id == rule_id]
+    if "FAIL" in statuses:
+        return "FAIL"
+    if "WARN" in statuses:
+        return "WARN"
+    return statuses[0] if statuses else None
+
+
+def decide(
+    doc: DocumentIngestResult,
+    vendor_match: VendorMatchResult,
+    math_ver: MathVerification,
+    dup_res: DuplicateCheckResult,
+    po_match: POMatchResult,
+    all_checks: list[RuleCheck],
+    fin_summary: dict[str, Any],
+    inv_total: float,
+) -> tuple[str, str, str, float, list[str]]:
+    """Deterministic decision. Returns (code, label, severity, amount_protected, reason_codes).
+
+    Priority:  REJECT_DUPLICATE  >  REJECT_INCOMPLETE  >  HOLD_FOR_REVIEW  >  APPROVE_WITH_NOTE  >  AUTO_APPROVE
+    (exception: an incomplete invoice that also carries a fraud signal is HELD for a person, not returned)
+    """
+    s = lambda rid: _status(all_checks, rid)  # noqa: E731
+
+    # Tier 1 — confirmed duplicate: never pay twice
+    if dup_res.is_duplicate:
+        return "REJECT_DUPLICATE", "Rejected — Duplicate Invoice", "danger", inv_total, ["DUPLICATE_CONFIRMED"]
+
+    # Tier 2 — the document itself is not payable as issued → return to vendor
+    reject: list[str] = []
+    if s("RULE-CMP-01") == "FAIL":
+        reject.append("MISSING_MANDATORY_FIELDS")
+    if not math_ver.passed:
+        reject.append("MATH_ERROR")
+    # …unless it also carries a fraud signal. "Return to vendor" would send it (and the email) straight back to a
+    # possible fraudster with nobody internal ever seeing it, so fraud signals always go to a person first.
+    fraud: list[str] = []
+    if s("RULE-GRD-01") == "FAIL":
+        fraud.append("PROMPT_INJECTION")
+    if s("RULE-GRD-02") == "FAIL":
+        fraud.append("HIDDEN_TEXT")
+    if s("RULE-VND-02") == "FAIL":
+        fraud.append("BANK_DETAILS_CHANGED")
+    if reject and fraud:
+        return "HOLD_FOR_REVIEW", "Held — Exception Review", "warning", round(float(inv_total or 0), 2), fraud + reject
+    if reject:
+        saved = abs(math_ver.discrepancy_amount) if math_ver.discrepancy_amount else inv_total
+        return "REJECT_INCOMPLETE", "Rejected — Return to Vendor", "danger", round(float(saved or 0), 2), reject
+
+    # Tier 3 — anything a human must look at
+    hold: list[str] = []
+    if s("RULE-GRD-01") == "FAIL":
+        hold.append("PROMPT_INJECTION")
+    if s("RULE-GRD-02") == "FAIL":
+        hold.append("HIDDEN_TEXT")
+    if s("RULE-GRD-03") == "FAIL":
+        hold.append("UNGROUNDED_CRITICAL_FIELD")
+    if s("RULE-EXT-01") == "FAIL":
+        hold.append("EXTRACTION_FAILED")
+    if s("RULE-VND-02") == "FAIL":
+        hold.append("BANK_DETAILS_CHANGED")
+    if s("RULE-VND-01") == "FAIL":
+        hold.append("VENDOR_NOT_APPROVED")
+    if dup_res.is_suspected:
+        hold.append("DUPLICATE_SUSPECTED")
+    if not po_match.matched:
+        hold.append("PO_AMBIGUOUS" if po_match.match_method == "ambiguous" else "PO_NOT_FOUND")
+    if s("RULE-PO-02") == "FAIL":
+        hold.append("PO_VENDOR_OR_CURRENCY_MISMATCH")
+    if s("RULE-TOL-01") == "FAIL":
+        hold.append("OVER_TOLERANCE")
+    if s("RULE-AUTH-01") == "FAIL":
+        hold.append("OVER_AUTHORITY_LIMIT")
+    if hold:
+        if s("RULE-GRD-02") == "WARN":
+            hold.append("HIDDEN_TEXT_PRESENT")
+        saved = float(fin_summary.get("savings_protected") or 0.0) or inv_total
+        return "HOLD_FOR_REVIEW", "Held — Exception Review", "warning", round(saved, 2), hold
+
+    # Tier 4 — payable, but leave an audit note
+    notes: list[str] = []
+    if s("RULE-TOL-01") == "WARN":
+        notes.append("PARTIAL_INVOICE" if fin_summary.get("partial_invoice") else "WITHIN_TOLERANCE_VARIANCE")
+    if po_match.match_method == "implied_scored_match":
+        notes.append("IMPLIED_PO")
+    if doc.extraction_method != "digital_text":
+        notes.append("SCANNED_DOCUMENT")
+    if vendor_match.match_method == "fuzzy_match":
+        notes.append("FUZZY_VENDOR_MATCH")
+    if math_ver.status == "WARN":
+        notes.append("EMBEDDED_TAX")
+    if s("RULE-GRD-03") == "WARN":
+        notes.append("MINOR_FIELD_UNVERIFIED")
+    if s("RULE-GRD-02") == "WARN":
+        notes.append("HIDDEN_TEXT_PRESENT")
+    if notes:
+        return "APPROVE_WITH_NOTE", "Approved with Audit Note", "success", 0.0, notes
+
+    return "AUTO_APPROVE", "Auto-Approved for Payment", "success", 0.0, []
