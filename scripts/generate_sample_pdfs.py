@@ -371,3 +371,73 @@ def build_04_duplicate_nordic(path: Path) -> None:
     c.save()
 
 
+def build_05_missing_fields_math(path: Path) -> None:
+    """Missing Invoice # and Invoice Date + Line items ($6,400) != Stated Total ($7,150)."""
+    c = canvas.Canvas(str(path), pagesize=LETTER)
+    w, h = LETTER
+
+    c.setFillColor(colors.HexColor("#334155"))
+    c.setFont("Helvetica-Bold", 19)
+    c.drawString(50, h - 65, "BEACON LEGAL ADVISORY LLP")
+    c.setFont("Helvetica", 9.5)
+    c.setFillColor(colors.HexColor("#64748B"))
+    c.drawString(50, h - 82, "100 Federal Street, Floor 22, Boston, MA 02110  |  Tax ID: 65-8832019")
+    c.line(50, h - 94, w - 50, h - 94)
+
+    c.setFont("Helvetica-Bold", 15)
+    c.setFillColor(colors.HexColor("#0F172A"))
+    c.drawRightString(w - 50, h - 65, "STATEMENT OF FEES")
+
+    y = h - 135
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(50, y, "CLIENT:")
+    c.setFont("Helvetica", 9.5)
+    c.drawString(50, y - 16, "Zamp Demo Operations Corp.")
+    c.drawString(50, y - 30, "General Counsel Office (CC-102) - Attn: Hannah Cho")
+
+    # Deliberately missing Invoice Number and Invoice Date!
+    meta = [
+        ("Invoice Number:", "[Pending Assignment]"),
+        ("Invoice Date:", "TBD"),
+        ("Purchase Order:", "PO-2026-0438"),
+        ("Matter Code:", "IP-PATENT-FILING"),
+        ("Payment Terms:", "Net 30"),
+        ("Currency:", "USD"),
+    ]
+    my = y
+    for lbl, val in meta:
+        c.setFont("Helvetica-Bold", 9)
+        c.setFillColor(colors.HexColor("#475569"))
+        c.drawRightString(w - 170, my, lbl)
+        c.setFont("Helvetica", 9.5)
+        c.setFillColor(colors.HexColor("#DC2626") if val in ("[Pending Assignment]", "TBD") else colors.HexColor("#0F172A"))
+        c.drawRightString(w - 50, my, val)
+        my -= 16
+
+    headers = ["Legal Services Rendered", "Hours/Qty", "Rate", "Amount (USD)"]
+    rows = [
+        ["Commercial Enterprise SaaS MSA Redlining", "12", "$400.00", "$4,800.00"],
+        ["USPTO Non-Provisional Patent Filing Prep (Fixed)", "1", "$1,600.00", "$1,600.00"],
+    ]
+    bottom_y = _draw_table(
+        c, 50, h - 255, [285, 60, 75, 92], headers, rows, header_bg=colors.HexColor("#334155")
+    )
+
+    # Deliberate $750 math discrepancy: $4,800 + $1,600 = $6,400, yet Total Due says $7,150.00!
+    ty = bottom_y - 28
+    for lbl, val, bold in [
+        ("Tax (Legal Services Exempt):", "$0.00", False),
+        ("TOTAL AMOUNT DUE:", "$7,150.00", True),
+    ]:
+        c.setFont("Helvetica-Bold" if bold else "Helvetica", 11 if bold else 9.5)
+        c.setFillColor(colors.HexColor("#0F172A"))
+        c.drawRightString(w - 150, ty, lbl)
+        c.drawRightString(w - 50, ty, val)
+        ty -= 20
+
+    c.setFont("Helvetica", 8.5)
+    c.setFillColor(colors.HexColor("#64748B"))
+    c.drawString(50, 70, "Remit inquiries to accounts@beaconlegal.example.com")
+    c.save()
+
+
