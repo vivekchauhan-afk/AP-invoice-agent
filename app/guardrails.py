@@ -273,3 +273,33 @@ def ground_invoice(extracted: ExtractedInvoice, doc: DocumentIngestResult) -> li
 
 # ── 4. Output verification for the explanation LLM ───────────────────────────────────
 
+_NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def unverified_numbers(generated_text: str, facts_text: str) -> list[str]:
+    """Every number in the LLM's prose must exist in the facts we gave it (ignores small ints/years)."""
+    facts = digits_blob(facts_text)
+    facts_norm = facts.replace(",", "")
+    missing = []
+    for raw in _NUM.findall(generated_text or ""):
+        n = raw.replace(",", "").rstrip(".")
+        if not n:
+            continue
+        try:
+            val = float(n)
+        except ValueError:
+            continue
+        if val <= 31 and "." not in n:  # day numbers, counts, list ordinals
+            continue
+        if 1990 <= val <= 2035 and "." not in n:
+            continue
+        candidates = {n, f"{val:.2f}", f"{val:.1f}", str(int(val)) if val == int(val) else n}
+        # Percentages are often rounded in prose: accept if any fact rounds to it
+        if not any(c in facts_norm for c in candidates):
+            missing.append(raw)
+    return missing
+
+
+# ── PII masking for display/logs ──────────────────────────────────────────────────────
+
+
