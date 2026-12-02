@@ -170,3 +170,56 @@ function Extracted({ x, trace }) {
   );
 }
 
+function POMatch({ p }) {
+  const tech = useTech();
+  if (!p) return null;
+  const pm = p.po_match || {};
+  const f = p.financial_summary || {};
+  const [tone, word] = PO_METHOD[pm.match_method] || ["", pm.match_method];
+  return (
+    <div className="stack">
+      <div className="row-flex">
+        <Chip tone={tone}>{word}</Chip>
+        {pm.po_number && <span className="mono" style={{ fontWeight: 600 }}>{pm.po_number}</span>}
+        {pm.po_data && <span className="muted small">{pm.po_data.description}</span>}
+      </div>
+      {pm.rationale && pm.match_method !== "explicit_po_lookup" && <div className="small muted">{pm.rationale}</div>}
+      {f.po_total != null && (
+        <Section title="Money on this purchase order">
+          <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 10 }}>
+            {[
+              ["PO total", money(f.po_total)], ["Already billed", money(f.previously_invoiced)],
+              ["Left before this invoice", money(f.remaining_before)], ["This invoice", money(f.this_invoice_total)],
+              ["Left after", money(f.remaining_after)],
+              ["Difference", f.variance_amount != null ? `${money(f.variance_amount)} (${pct(f.variance_percent, 2)})` : "—"],
+            ].map(([k, v]) => (
+              <div key={k} className="card card-pad" style={{ padding: 10, boxShadow: "none" }}>
+                <div className="muted small">{k}</div><div style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{v}</div>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
+      {pm.candidates?.length > 0 && (
+        <Section title={tech ? "Candidate scoring (0.35 vendor · 0.30 reference · 0.20 amount · 0.15 line items)" : "Purchase orders considered"}>
+          <div className="table-wrap card" style={{ boxShadow: "none" }}>
+            <table className="table">
+              <thead><tr><th>PO</th><th>Match</th><th className="num">Vendor</th><th className="num">Reference</th><th className="num">Amount</th><th className="num">Items</th></tr></thead>
+              <tbody>
+                {pm.candidates.map((c) => (
+                  <tr key={c.po_number}>
+                    <td><div className="mono" style={{ fontWeight: 600 }}>{c.po_number}</div><div className="small muted">{c.description}</div></td>
+                    <td><div className="row-flex"><ScoreBar value={c.score} /> <span className="mono small">{Math.round(c.score * 100)}%</span></div></td>
+                    {["vendor", "reference", "amount", "line_items"].map((k) => <td key={k} className="num mono small">{Math.round((c.breakdown?.[k] ?? 0) * 100)}%</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Section>
+      )}
+      <CheckList checks={p.checks} />
+    </div>
+  );
+}
+
