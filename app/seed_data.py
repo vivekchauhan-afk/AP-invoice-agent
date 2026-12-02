@@ -470,3 +470,10 @@ def seed_database(db: LedgerDB, reset: bool = False) -> None:
                 r,
             )
 
+    if reset or not db.get_rules_config():
+        db.save_rules_config(
+            BusinessRulesConfig(
+                groq_model=settings.groq_model,
+                groq_reasoning_effort=settings.groq_reasoning_effort,
+            ) # type: ignore
+        )
