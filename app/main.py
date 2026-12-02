@@ -247,3 +247,20 @@ def me(user: CurrentUser = Depends(current_user)):
     return _user_out(user)
 
 
+# ── meta ──────────────────────────────────────────────────────────────────────────
+@app.get("/api/health")
+def health():
+    return {
+        "status": "ok",
+        "groq_configured": bool(settings.groq_api_key),
+        "models": {
+            "extraction": db.get_rules_config().groq_model,
+            "fallback": settings.groq_fallback_model,
+            "explanation": settings.groq_explain_model,
+            "guard": settings.groq_guard_model,
+        },
+        "stages": [{"index": i, "key": k, "title": t} for i, (k, t) in enumerate(STAGES, 1)],
+        "reason_labels": REASON_LABELS,
+    }
+
+
