@@ -37,3 +37,31 @@ export function ReasonChips({ codes = [], labels = {}, max = 99, tone = "" }) {
   );
 }
 
+const ICON = { PASS: CheckCircle2, WARN: AlertTriangle, FAIL: XCircle };
+const STATUS_WORD = { PASS: "OK", WARN: "Note", FAIL: "Problem" };
+
+export function CheckList({ checks = [] }) {
+  const tech = useTech();
+  if (!checks.length) return null;
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      {checks.map((c, i) => {
+        const Icon = ICON[c.status] || CheckCircle2;
+        return (
+          <div key={`${c.rule_id}-${i}`} className={`check ${c.status}`}>
+            <Icon size={18} className={`ico-${c.status}`} style={{ marginTop: 1 }} aria-label={STATUS_WORD[c.status]} />
+            <div>
+              <div className="name">
+                {c.rule_name}
+                {c.status !== "PASS" && <span className={`chip ${c.status === "FAIL" ? "danger" : "warning"}`}>{STATUS_WORD[c.status]}</span>}
+                {tech && <span className="chip code">{c.rule_id}</span>}
+              </div>
+              <div className="sum">{c.summary}</div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
