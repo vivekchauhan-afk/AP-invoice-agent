@@ -271,3 +271,38 @@ class LedgerDB:
                 (new_invoiced, new_status, po_number),
             )
 
+    def list_runs(
+        self, include_seeded: bool = True, include_result: bool = False, submitted_by: Optional[str] = None
+    ) -> list[dict[str, Any]]:
+        """submitted_by limits the list to one user's own invoices (the clerk's dashboard)."""
+        with self.connect() as conn:
+            where, params = [], []
+            if not include_seeded:
+                where.append("is_seeded_history = 0")
+            if submitted_by is not None:
+                where.append("submitted_by = ?")
+                params.append(submitted_by)
+            sql = "SELECT * FROM invoice_runs" + (" WHERE " + " AND ".join(where) if where else "")
+            sql += " ORDER BY created_at DESC, run_id DESC"
+            rows = conn.execute(sql, params).fetchall()
+            out = []
+            for r in rows:
+                item = dict(r)
+                item["is_seeded_history"] = bool(item["is_seeded_history"])
+                item["reason_codes"] = json.loads(item.pop("reason_codes_json", "[]") or "[]")
+                result = json.loads(item.pop("result_json", "{}"))
+                item["result"] = result if include_result else None
+                out.append(item)
+            return out
+
+    def get_run(self, run_id: str) -> Optional[dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM invoice_runs WHERE run_id = ?", (run_id,)).fetchone()
+            if not row:
+                return None
+            item = dict(row)
+            item["is_seeded_history"] = bool(item["is_seeded_history"])
+            item["reason_codes"] = json.loads(item.pop("reason_codes_json", "[]") or "[]")
+            item["result"] = json.loads(item.pop("result_json", "{}"))
+            return item
+
