@@ -175,3 +175,63 @@ def _scope(user: CurrentUser) -> Optional[str]:
     return None if user.is_reviewer else user.username
 
 
+# ── auth ──────────────────────────────────────────────────────────────────────────
+@app.get("/api/auth/config")
+def auth_config():
+    # Usernames + roles only — passwords are never sent by the API (they're in README/.env). An account is hinted
+    # only while its password is still the published default: once ADMIN_PASSWORD is changed for a public deploy,
+    # the admin hint disappears while the harmless demo user accounts stay listed.
+    shown = [(u, n, r) for u, n, r in all_seeded_accounts()
+             if (admin_password_is_default() if r == "reviewer" else clerk_password_is_default())]
+    return {"show_demo_accounts": bool(shown),
+            "admin_signup_enabled": False,  # exactly one admin account; it's configured in .env, never signed up
+            "demo_accounts": [{"username": u, "name": n, "side": ROLE_SIDE[r], "role": ROLE_LABELS[r]} for u, n, r in shown]}
+
+
+def _wrong_side(role: str, side: Optional[str]) -> Optional[str]:
+    if side is None or SIDE_ROLE[side] == role:
+        return None
+    if side == "admin":
+        return "This is a user account, so it can't open the Admin side. Use the User tab."
+    return "This is an admin account. Use the Admin tab."
+
+
+@app.post("/api/auth/login")
+def login(body: LoginRequest, request: Request, response: Response):
+    username = body.username.strip().lower()
+    wait = seconds_locked(username)
+    if wait:
+        raise HTTPException(429, f"Too many failed attempts. Try again in {wait} seconds.")
+    user = db.get_user(username)
+    if not user or not verify_password(body.password, user["password_hash"]):
+        record_failure(username)
+        raise HTTPException(401, "Wrong username or password.")
+    clear_failures(username)
+    # Checked only after the password is verified, so this message never reveals which usernames exist.
+    msg = _wrong_side(user["role"], body.side)
+    if msg:
+        raise HTTPException(403, msg)
+    set_session_cookie(response, make_token(user["username"], user["role"]), ROLE_SIDE[user["role"]], is_https(request))
+    return _user_out(CurrentUser(username=user["username"], display_name=user["display_name"], role=user["role"]))
+
+
+@app.post("/api/auth/signup")
+def signup(body: SignupRequest, request: Request, response: Response):
+    """User sign-up is open and always creates an AP Clerk. There is no admin sign-up: the Admin portal has exactly
+    one account (ADMIN_USERNAME / ADMIN_PASSWORD in .env), so nobody can make themselves an approver."""
+    if body.side == "admin":
+        raise HTTPException(403, "There's only one admin account, so admin sign-up isn't available. Use the admin login.")
+    key = f"signup:{client_ip(request)}"  # once the app is public: at most 5 new accounts per minute per address
+    wait = seconds_locked(key)
+    if wait:
+        raise HTTPException(429, f"Too many new accounts from this address. Try again in {wait} seconds.")
+    role = "clerk"
+    username = body.username.strip().lower()
+    display = " ".join(body.display_name.split())
+    if not db.create_user(username, display, role, hash_password(body.password)):
+        raise HTTPException(409, "That username is already taken. Pick another one.")
+    record_failure(key)  # counts sign-ups (the throttle helper just counts events in a window)
+    set_session_cookie(response, make_token(username, role), body.side, is_https(request))  # signed in straight away
+    return _user_out(CurrentUser(username=username, display_name=display, role=role))
+
+
