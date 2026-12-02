@@ -69,3 +69,35 @@ async def lifespan(app_: FastAPI):  # noqa: ARG001 — FastAPI passes the app; t
     yield
 
 
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+CSRF_EXEMPT = {"/api/auth/login", "/api/auth/signup"}  # they create a session, they don't act inside one
+
+
+class RequireAppHeader:
+    """CSRF protection (pure ASGI, so SSE streaming is untouched). Every state-changing API call must carry the
+    X-Portal header that the app's own pages always send. Another website can't add a custom header to a cross-site
+    request without a CORS pre-flight — and there is no CORS here — so it can't approve, reject or upload as you."""
+
+    def __init__(self, app):  # noqa: ANN001
+        self.app = app
+
+    async def __call__(self, scope, receive, send):  # noqa: ANN001
+        if (scope["type"] == "http" and scope["method"] in UNSAFE_METHODS
+                and scope["path"].startswith("/api/") and scope["path"] not in CSRF_EXEMPT):
+            names = {k.lower() for k, _ in scope.get("headers", [])}
+            if b"x-portal" not in names and b"x-requested-with" not in names:
+                resp = JSONResponse({"detail": "Request blocked: it didn't come from the app's own pages."}, status_code=403)
+                await resp(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+app = FastAPI(title="AP Invoice Agent — PS-1", version="3.0.0", lifespan=lifespan)
+app.state.db = db
+app.add_middleware(RequireAppHeader)
+# No CORS middleware on purpose: the UI is served from this same origin, so cross-site requests aren't needed.
+
+if (FRONTEND_DIST / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
+
+
