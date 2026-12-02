@@ -286,3 +286,12 @@ def ledger():
     return {"vendors": vendors, "purchase_orders": db.list_purchase_orders()}
 
 
+# ── runs & review ─────────────────────────────────────────────────────────────────
+@app.get("/api/runs/{run_id}")
+def run_detail(run_id: str, user: CurrentUser = Depends(current_user)):
+    run = db.get_run(run_id)
+    if not run or (not user.is_reviewer and run.get("submitted_by") != user.username):
+        raise HTTPException(404, "Run not found")  # 404 (not 403) so clerks can't probe other people's runs
+    return run
+
+
