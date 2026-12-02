@@ -168,3 +168,36 @@ def clear_failures(username: str) -> None:
 # ── demo accounts ─────────────────────────────────────────────────────────────────
 
 
+def ensure_demo_users(db) -> None:
+    """Create/refresh the demo user accounts and the single admin so passwords always match .env (or the
+    defaults), then remove every other admin account: there is exactly ONE admin login."""
+    admin_user = admin_account()[0]
+    for username, name, role in all_seeded_accounts():
+        password = settings.admin_password if role == "reviewer" else settings.demo_clerk_password
+        existing = db.get_user(username)
+        if (existing and existing["role"] == role and existing["display_name"] == name
+                and verify_password(password, existing["password_hash"])):
+            continue
+        db.upsert_user(username, name, role, hash_password(password))
+    db.delete_reviewers_except(admin_user)
+
+
+def is_the_admin(username: str) -> bool:
+    return username.strip().lower() == admin_account()[0]
+
+
+def clerk_password_is_default() -> bool:
+    return settings.demo_clerk_password == "clerk-demo-2026"
+
+
+def admin_password_is_default() -> bool:
+    return settings.admin_password == "admin-demo-2026"
+
+
+def using_default_passwords() -> bool:
+    return clerk_password_is_default() and admin_password_is_default()
+
+
+# ── cookie helpers & FastAPI dependencies ────────────────────────────────────────
+
+
