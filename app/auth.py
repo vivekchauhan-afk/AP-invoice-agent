@@ -248,3 +248,32 @@ def request_side(request: Request) -> Optional[str]:
     return None
 
 
+def get_db_from_app(request: Request):
+    return request.app.state.db
+
+
+def current_user(request: Request) -> CurrentUser:
+    side = request_side(request)
+    # Unknown portal → try the user cookie first (least privilege), then the admin one.
+    candidates = [side] if side else ["user", "admin"]
+    payload = None
+    for s in candidates:
+        token = request.cookies.get(COOKIE_NAMES[s])
+        p = read_token(token) if token else None
+        if p and ROLE_SIDE.get(p.get("r")) == s:  # an admin cookie must hold a reviewer token, and vice versa
+            payload = p
+            break
+    if not payload:
+        raise HTTPException(401, "Please sign in.")
+    user = get_db_from_app(request).get_user(payload["u"])
+    if not user or user["role"] != payload["r"]:  # account removed or role changed → old session is invalid
+        raise HTTPException(401, "Your session is no longer valid. Please sign in again.")
+    if user["role"] == "reviewer" and not is_the_admin(user["username"]):  # belt and braces: one admin only
+        raise HTTPException(401, "Your session is no longer valid. Please sign in again.")
+    return CurrentUser(username=user["username"], display_name=user["display_name"], role=user["role"])
+
+
+def require_reviewer(user: CurrentUser = Depends(current_user)) -> CurrentUser:
+    if not user.is_reviewer:
+        raise HTTPException(403, "Only an AP Reviewer can do this.")
+    return user
