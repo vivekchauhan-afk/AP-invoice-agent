@@ -324,3 +324,26 @@ class LedgerDB:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def save_run(self, record: dict[str, Any]) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO invoice_runs (
+                    run_id, created_at, filename, file_path, file_sha256, is_seeded_history,
+                    vendor_id, vendor_name_extracted, invoice_number, invoice_number_norm,
+                    invoice_date, po_number, currency, subtotal_amount, tax_amount, total_amount,
+                    extraction_method, decision, decision_label, severity, executive_summary,
+                    savings_protected, processing_ms, model_used, reason_codes_json, review_status,
+                    submitted_by, result_json
+                ) VALUES (
+                    :run_id, :created_at, :filename, :file_path, :file_sha256, :is_seeded_history,
+                    :vendor_id, :vendor_name_extracted, :invoice_number, :invoice_number_norm,
+                    :invoice_date, :po_number, :currency, :subtotal_amount, :tax_amount, :total_amount,
+                    :extraction_method, :decision, :decision_label, :severity, :executive_summary,
+                    :savings_protected, :processing_ms, :model_used, :reason_codes_json, :review_status,
+                    :submitted_by, :result_json
+                )
+                """,
+                {"reason_codes_json": "[]", "review_status": "NOT_REQUIRED", "submitted_by": None, **record},
+            )
+
