@@ -78,3 +78,87 @@ def _score_po(
     )
 
 
+def match_purchase_order(
+    extracted: ExtractedInvoice,
+    vendor: VendorMatchResult,
+    doc: DocumentIngestResult,
+    purchase_orders: list[dict[str, Any]],
+    get_po,
+    rules: BusinessRulesConfig,
+) -> POMatchResult:
+    # 1) Explicit PO → direct lookup (case/punctuation-insensitive)
+    if extracted.po_number_explicit:
+        po = get_po(extracted.po_number_explicit)
+        if not po:
+            key = alnum_upper(extracted.po_number_explicit)
+            po = next((p for p in purchase_orders if alnum_upper(p["po_number"]) == key), None)
+        if po:
+            return POMatchResult(
+                matched=True,
+                po_number=po["po_number"],
+                match_method="explicit_po_lookup",
+                confidence=1.0,
+                rationale=f"Direct lookup of PO reference '{extracted.po_number_explicit}' printed on the invoice.",
+                po_data=po,
+            )
+
+    # 2) Implied PO → deterministic weighted scoring
+    source = f"{doc.raw_text}\n{doc.tables_text}"
+    doc_alnum = alnum_upper(source)
+    doc_lower = source.lower()
+    cands = sorted(
+        (_score_po(po, extracted, vendor, doc_alnum, doc_lower) for po in purchase_orders),
+        key=lambda c: c.score,
+        reverse=True,
+    )
+    top3 = cands[:3]
+
+    if extracted.po_number_explicit:
+        return POMatchResult(
+            matched=False,
+            match_method="unmatched",
+            rationale=(
+                f"PO '{extracted.po_number_explicit}' printed on the invoice does not exist in the procurement system. "
+                "Closest candidates shown for the reviewer."
+            ),
+            candidates=top3,
+        )
+    if not rules.allow_implied_po_matching:
+        return POMatchResult(matched=False, match_method="unmatched", rationale="No PO printed and implied matching is disabled by policy.", candidates=top3)
+    if not cands:
+        return POMatchResult(matched=False, match_method="unmatched", rationale="No purchase orders on file.")
+
+    best = cands[0]
+    runner = cands[1].score if len(cands) > 1 else 0.0
+    gap = round(best.score - runner, 3)
+    if best.score >= rules.po_match_min_score and gap >= rules.po_match_min_gap:
+        return POMatchResult(
+            matched=True,
+            po_number=best.po_number,
+            match_method="implied_scored_match",
+            confidence=best.score,
+            rationale=(
+                f"No PO printed. {best.po_number} scored {best.score:.2f} (runner-up {runner:.2f}, gap {gap:.2f}): "
+                + "; ".join(best.reasons) + "."
+            ),
+            po_data=get_po(best.po_number),
+            candidates=top3,
+        )
+    if best.score >= 0.45:
+        return POMatchResult(
+            matched=False,
+            match_method="ambiguous",
+            confidence=best.score,
+            rationale=(
+                f"No PO printed and no single PO is a clear match (best {best.po_number} {best.score:.2f}, "
+                f"gap {gap:.2f} < {rules.po_match_min_gap:.2f} required). A reviewer must choose."
+            ),
+            candidates=top3,
+        )
+    return POMatchResult(
+        matched=False,
+        match_method="unmatched",
+        confidence=best.score,
+        rationale=f"No PO printed and no open PO scored above 0.45 (best {best.po_number} {best.score:.2f}).",
+        candidates=top3,
+    )
