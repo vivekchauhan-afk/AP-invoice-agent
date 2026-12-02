@@ -196,3 +196,56 @@ class LedgerDB:
             )
         return cfg
 
+    def list_vendors(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM vendors ORDER BY vendor_id").fetchall()
+            out = []
+            for r in rows:
+                item = dict(r)
+                item["aliases"] = json.loads(item.pop("aliases_json", "[]"))
+                out.append(item)
+            return out
+
+    def list_purchase_orders(self, vendor_id: Optional[str] = None) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            query = """
+                SELECT p.*, v.legal_name AS vendor_name, v.approval_status AS vendor_status,
+                       v.default_gl_account AS gl_account
+                FROM purchase_orders p
+                JOIN vendors v ON p.vendor_id = v.vendor_id
+            """
+            params: tuple[Any, ...] = ()
+            if vendor_id:
+                query += " WHERE p.vendor_id = ?"
+                params = (vendor_id,)
+            query += " ORDER BY p.po_number"
+            rows = conn.execute(query, params).fetchall()
+            out = []
+            for r in rows:
+                item = dict(r)
+                item["line_items"] = json.loads(item.pop("line_items_json", "[]"))
+                item["remaining_balance"] = round(item["total_amount"] - item["invoiced_to_date"], 2)
+                item["allow_split_billing"] = bool(item["allow_split_billing"])
+                out.append(item)
+            return out
+
+    def get_purchase_order(self, po_number: str) -> Optional[dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT p.*, v.legal_name AS vendor_name, v.approval_status AS vendor_status,
+                       v.default_gl_account AS gl_account
+                FROM purchase_orders p
+                JOIN vendors v ON p.vendor_id = v.vendor_id
+                WHERE UPPER(p.po_number) = UPPER(?)
+                """,
+                (po_number.strip(),),
+            ).fetchone()
+            if not row:
+                return None
+            item = dict(row)
+            item["line_items"] = json.loads(item.pop("line_items_json", "[]"))
+            item["remaining_balance"] = round(item["total_amount"] - item["invoiced_to_date"], 2)
+            item["allow_split_billing"] = bool(item["allow_split_billing"])
+            return item
+
