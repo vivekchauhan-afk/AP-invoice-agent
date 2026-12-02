@@ -405,3 +405,147 @@ def _days_apart(a: Optional[str], b: Optional[str]) -> Optional[int]:
         return None
 
 
+def check_duplicates(
+    extracted: ExtractedInvoice,
+    vendor_match: VendorMatchResult,
+    po_number: Optional[str],
+    existing_runs: list[dict[str, Any]],
+    rules_cfg: BusinessRulesConfig,
+    file_sha256: Optional[str] = None,
+) -> tuple[DuplicateCheckResult, RuleCheck]:
+    """Five-tier duplicate detection against the FULL history (paid + open + held), not just open items:
+    0 identical file · 1 exact invoice # · 2 normalised invoice # · 3 content fingerprint · 4 fuzzy near-duplicate."""
+    inv_no = (extracted.invoice_number or "").strip()
+    inv_norm = normalize_invoice_id(inv_no)
+    total = round(float(extracted.total_amount), 2) if extracted.total_amount is not None else None
+
+    # Tier 0: byte-identical file already processed (same PDF forwarded twice)
+    if file_sha256:
+        for prior in existing_runs:
+            if prior.get("file_sha256") == file_sha256:
+                res = DuplicateCheckResult(
+                    is_duplicate=True,
+                    match_tier="file_hash",
+                    matched_run_id=prior["run_id"],
+                    matched_invoice_number=prior.get("invoice_number"),
+                    matched_date=prior.get("invoice_date"),
+                    matched_amount=prior.get("total_amount"),
+                    similarity=1.0,
+                    reason=(
+                        f"Identical PDF (SHA-256 match) was already processed in run {prior['run_id']} "
+                        f"({prior.get('decision_label', prior.get('decision'))})."
+                    ),
+                )
+                return res, _dup_rule(res, "FAIL")
+
+    suspect: Optional[DuplicateCheckResult] = None
+    for prior in existing_runs:
+        same_vendor = False
+        if vendor_match.vendor_id and prior.get("vendor_id"):
+            same_vendor = vendor_match.vendor_id == prior["vendor_id"]
+        elif extracted.vendor_name and prior.get("vendor_name_extracted"):
+            same_vendor = _clean_name(extracted.vendor_name) == _clean_name(prior["vendor_name_extracted"])
+
+        if not same_vendor:
+            continue
+
+        prior_inv = (prior.get("invoice_number") or "").strip()
+        prior_norm = prior.get("invoice_number_norm") or normalize_invoice_id(prior_inv)
+
+        # Tier 1: Exact invoice ID
+        if inv_no and prior_inv and inv_no.upper() == prior_inv.upper():
+            res = DuplicateCheckResult(
+                is_duplicate=True,
+                match_tier="exact_invoice_id",
+                matched_run_id=prior["run_id"],
+                matched_invoice_number=prior_inv,
+                matched_date=prior.get("invoice_date"),
+                matched_amount=prior.get("total_amount"),
+                reason=(
+                    f"Exact duplicate of previously processed invoice {prior_inv} "
+                    f"(Run {prior['run_id']}, status: {prior['decision_label']})."
+                ),
+            )
+            return res, _dup_rule(res, "FAIL")
+
+        # Tier 2: Normalized invoice ID (catches -REV, -R, -COPY, punctuation differences)
+        if inv_norm and prior_norm and inv_norm == prior_norm:
+            res = DuplicateCheckResult(
+                is_duplicate=True,
+                match_tier="normalized_invoice_id",
+                matched_run_id=prior["run_id"],
+                matched_invoice_number=prior_inv,
+                matched_date=prior.get("invoice_date"),
+                matched_amount=prior.get("total_amount"),
+                reason=(
+                    f"Normalized invoice ID '{inv_no}' ({inv_norm}) matches prior invoice "
+                    f"'{prior_inv}' (Run {prior['run_id']}, amount ${float(prior.get('total_amount') or 0):,.2f})."
+                ),
+            )
+            return res, _dup_rule(res, "FAIL")
+
+        # Tier 3: Content fingerprint (same vendor + same PO + same amount within date window)
+        prior_total = round(float(prior.get("total_amount") or 0), 2)
+        if (
+            po_number
+            and prior.get("po_number")
+            and po_number.upper() == str(prior["po_number"]).upper()
+            and total is not None
+            and abs(total - prior_total) <= 0.01
+        ):
+            within_window = True
+            if extracted.invoice_date and prior.get("invoice_date"):
+                try:
+                    d1 = datetime.strptime(extracted.invoice_date[:10], "%Y-%m-%d")
+                    d2 = datetime.strptime(str(prior["invoice_date"])[:10], "%Y-%m-%d")
+                    within_window = abs((d1 - d2).days) <= rules_cfg.duplicate_window_days
+                except ValueError:
+                    within_window = True
+            if within_window:
+                res = DuplicateCheckResult(
+                    is_duplicate=True,
+                    match_tier="content_fingerprint",
+                    matched_run_id=prior["run_id"],
+                    matched_invoice_number=prior_inv,
+                    matched_date=prior.get("invoice_date"),
+                    matched_amount=prior_total,
+                    reason=(
+                        f"Content fingerprint collision: same vendor, PO ({po_number}), and exact amount "
+                        f"(${total:,.2f}) as prior invoice {prior_inv} (Run {prior['run_id']})."
+                    ),
+                )
+                return res, _dup_rule(res, "FAIL")
+
+        # Tier 4: fuzzy near-duplicate — similar invoice # + same amount within the window.
+        # Not certain enough to auto-reject (vendors do reuse number formats), so HOLD for a human.
+        if suspect is None and inv_norm and prior_norm and total is not None and abs(total - prior_total) <= 0.01:
+            sim = SequenceMatcher(None, inv_norm, prior_norm).ratio()
+            days = _days_apart(extracted.invoice_date, prior.get("invoice_date"))
+            if sim >= 0.8 and (days is None or days <= rules_cfg.duplicate_window_days):
+                suspect = DuplicateCheckResult(
+                    is_duplicate=False,
+                    is_suspected=True,
+                    match_tier="fuzzy_near_duplicate",
+                    matched_run_id=prior["run_id"],
+                    matched_invoice_number=prior_inv,
+                    matched_date=prior.get("invoice_date"),
+                    matched_amount=prior_total,
+                    similarity=round(sim, 3),
+                    reason=(
+                        f"Possible duplicate: invoice # '{inv_no}' is {sim:.0%} similar to prior '{prior_inv}' "
+                        f"with the identical amount ${total:,.2f}"
+                        + (f", {days} days apart" if days is not None else "")
+                        + f" (Run {prior['run_id']}). Needs human confirmation."
+                    ),
+                )
+
+    if suspect is not None:
+        return suspect, _dup_rule(suspect, "FAIL")
+
+    clean = DuplicateCheckResult(
+        is_duplicate=False,
+        reason="Not a duplicate — no earlier invoice has the same file, number, or vendor + PO + amount.",
+    )
+    return clean, _dup_rule(clean, "PASS")
+
+
