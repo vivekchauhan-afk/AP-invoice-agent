@@ -235,3 +235,15 @@ def signup(body: SignupRequest, request: Request, response: Response):
     return _user_out(CurrentUser(username=username, display_name=display, role=role))
 
 
+@app.post("/api/auth/logout")
+def logout(request: Request, response: Response):
+    # Logs out only the portal you're on (the other tab's session stays); unknown portal → both.
+    clear_session_cookie(response, request_side(request), is_https(request))
+    return {"status": "signed_out"}
+
+
+@app.get("/api/auth/me")
+def me(user: CurrentUser = Depends(current_user)):
+    return _user_out(user)
+
+
