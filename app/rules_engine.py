@@ -806,3 +806,36 @@ def _evaluate_po(
     return checks, fin_summary
 
 
+# Reason codes → human label. Ordered rules in decide(); first matching tier wins.
+REASON_LABELS = {
+    "DUPLICATE_CONFIRMED": "Duplicate of an invoice already in the ledger",
+    "DUPLICATE_SUSPECTED": "Looks like a near-duplicate — needs confirmation",
+    "MISSING_MANDATORY_FIELDS": "Mandatory invoice fields missing",
+    "MATH_ERROR": "Invoice arithmetic does not reconcile",
+    "EXTRACTION_FAILED": "AI extraction could not produce a valid record",
+    "PROMPT_INJECTION": "Invoice contains instructions aimed at the AI",
+    "HIDDEN_TEXT": "Invoice contains text invisible to a human reader",
+    "UNGROUNDED_CRITICAL_FIELD": "An extracted key value is not printed on the document",
+    "BANK_DETAILS_CHANGED": "Remit-to bank account differs from vendor master",
+    "VENDOR_NOT_APPROVED": "Vendor is not approved for payment",
+    "PO_NOT_FOUND": "No purchase order could be matched",
+    "PO_AMBIGUOUS": "Several purchase orders could match",
+    "PO_VENDOR_OR_CURRENCY_MISMATCH": "PO belongs to another vendor or currency",
+    "OVER_TOLERANCE": "Amount exceeds PO balance beyond tolerance",
+    "OVER_AUTHORITY_LIMIT": "Amount exceeds auto-approval authority",
+    "WITHIN_TOLERANCE_VARIANCE": "Small variance within tolerance",
+    "IMPLIED_PO": "PO inferred (not printed on invoice)",
+    "SCANNED_DOCUMENT": "Scanned document read with OCR",
+    "FUZZY_VENDOR_MATCH": "Vendor matched by fuzzy name",
+    "EMBEDDED_TAX": "Tax embedded in totals (back-calculated)",
+    "MINOR_FIELD_UNVERIFIED": "A non-critical value could not be traced to the document",
+    "PARTIAL_INVOICE": "Partial invoice on a single-shipment PO",
+    "HIDDEN_TEXT_PRESENT": "Document contains text invisible to a human reader",
+    "NOT_AN_INVOICE": "Document is not an invoice",
+    "DOCUMENT_TYPE_UNCERTAIN": "Unclear whether this document is an invoice",
+    "CREDIT_NOTE": "Document is a credit note, not a bill",
+    "UNREADABLE_DOCUMENT": "File is not a readable PDF invoice",
+    "SYSTEM_ERROR": "Processing error — routed to a human",
+}
+
+
