@@ -94,3 +94,31 @@ function Trace({ trace }) {
   );
 }
 
+function Grounding({ fields = [] }) {
+  const tech = useTech();
+  return (
+    <div className="table-wrap card" style={{ boxShadow: "none" }}>
+      <table className="table">
+        <thead>
+          <tr><th>What the AI read</th><th>Value</th><th>On the PDF?</th><th>Where it appears</th></tr>
+        </thead>
+        <tbody>
+          {fields.filter((g) => tech || g.status !== "skipped").map((g) => {
+            const [tone, word, Icon] = GROUND[g.status] || ["", g.status, null];
+            return (
+              <tr key={g.field}>
+                <td className="nowrap">{tech ? <span className="mono">{g.field}</span> : fieldLabel(g.field)}
+                  {g.critical && <span title="Key field — if it isn't on the PDF, the invoice is held" style={{ color: "var(--danger)" }}> *</span>}</td>
+                <td className="mono">{g.value === null || g.value === undefined ? <span className="faint">—</span> : String(g.value)}</td>
+                <td><Chip tone={tone}>{Icon && <Icon size={12} />}{word}</Chip></td>
+                <td className="small muted">{g.evidence ? <span className="mono">{g.evidence}</span> : g.note}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div className="small muted" style={{ padding: "8px 12px" }}><span style={{ color: "var(--danger)" }}>*</span> key field — if it can't be found on the PDF, the invoice goes to a person.</div>
+    </div>
+  );
+}
+
