@@ -32,3 +32,62 @@ class LLMOutputError(RuntimeError):
         self.trace = trace
 
 
+INVOICE_EXTRACTION_SCHEMA = {
+    "name": "invoice_extraction",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "properties": {
+            "document_type": {
+                "type": "string",
+                "enum": ["invoice", "credit_note", "purchase_order", "receipt", "quote", "other"],
+            },
+            "vendor_name": {"type": ["string", "null"]},
+            "vendor_tax_id": {"type": ["string", "null"]},
+            "vendor_address": {"type": ["string", "null"]},
+            "invoice_number": {"type": ["string", "null"]},
+            "invoice_date": {"type": ["string", "null"]},
+            "due_date": {"type": ["string", "null"]},
+            "currency": {"type": "string"},
+            "po_number_explicit": {"type": ["string", "null"]},
+            "po_reference_clues": {"type": "array", "items": {"type": "string"}},
+            "line_items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "description": {"type": "string"},
+                        "quantity": {"type": ["number", "null"]},
+                        "unit_price": {"type": ["number", "null"]},
+                        "line_total": {"type": ["number", "null"]},
+                        "is_bundled": {"type": "boolean"},
+                        "tax_included_in_line": {"type": "boolean"},
+                    },
+                    "required": ["description", "quantity", "unit_price", "line_total", "is_bundled", "tax_included_in_line"],
+                    "additionalProperties": False,
+                },
+            },
+            "subtotal": {"type": ["number", "null"]},
+            "tax_amount": {"type": ["number", "null"]},
+            "tax_rate_percent": {"type": ["number", "null"]},
+            "tax_treatment": {"type": "string", "enum": ["separated", "embedded", "exempt_or_zero", "unclear"]},
+            "shipping_or_fees": {"type": ["number", "null"]},
+            "total_amount": {"type": ["number", "null"]},
+            "payment_terms": {"type": ["string", "null"]},
+            "remit_bank_name": {"type": ["string", "null"]},
+            "remit_bank_account": {"type": ["string", "null"]},
+            "missing_critical_fields": {"type": "array", "items": {"type": "string"}},
+            "extraction_notes": {"type": "array", "items": {"type": "string"}},
+            "extraction_confidence": {"type": "number"},
+        },
+        "required": [
+            "document_type", "vendor_name", "vendor_tax_id", "vendor_address", "invoice_number", "invoice_date", "due_date",
+            "currency", "po_number_explicit", "po_reference_clues", "line_items", "subtotal", "tax_amount",
+            "tax_rate_percent", "tax_treatment", "shipping_or_fees", "total_amount", "payment_terms",
+            "remit_bank_name", "remit_bank_account", "missing_critical_fields", "extraction_notes",
+            "extraction_confidence",
+        ],
+        "additionalProperties": False,
+    },
+}
+
