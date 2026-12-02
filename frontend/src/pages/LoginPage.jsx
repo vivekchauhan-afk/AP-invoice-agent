@@ -58,3 +58,17 @@ export function PortalChooser() {
   );
 }
 
+function PasswordInput({ id, value, onChange, autoComplete }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div style={{ position: "relative" }}>
+      <input id={id} className="input" type={show ? "text" : "password"} autoComplete={autoComplete} value={value}
+        onChange={(e) => onChange(e.target.value)} style={{ paddingRight: 38 }} />
+      <button type="button" className="btn ghost sm" onClick={() => setShow(!show)} aria-label={show ? "Hide password" : "Show password"}
+        style={{ position: "absolute", right: 2, top: 1, padding: "5px 8px" }}>
+        {show ? <EyeOff size={15} /> : <Eye size={15} />}
+      </button>
+    </div>
+  );
+}
+
