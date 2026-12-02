@@ -271,3 +271,7 @@ class PipelineStageEvent(BaseModel):
     payload: Optional[dict[str, Any]] = None
 
 
+class ReviewAction(BaseModel):
+    action: Literal["approve", "reject"]
+    # The reviewer's identity comes from the signed-in session, never from the request body.
+    note: str = Field("", max_length=1000)
