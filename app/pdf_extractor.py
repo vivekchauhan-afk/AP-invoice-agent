@@ -164,3 +164,124 @@ def _find_hidden_text(p_page) -> str:
     return "".join(out).strip()
 
 
+def extract_pdf_document(pdf_path: Path) -> DocumentIngestResult:
+    """Extract text, tables, and page previews from digital or scanned PDF invoices."""
+    raw_bytes = pdf_path.read_bytes()
+    file_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+
+    previews_dir = settings.uploads_dir / "previews"
+    previews_dir.mkdir(parents=True, exist_ok=True)
+
+    pdfium_doc = pdfium.PdfDocument(str(pdf_path))
+    page_count = len(pdfium_doc)
+
+    digital_pages = 0
+    ocr_pages = 0
+    digital_char_count = 0
+    ocr_char_count = 0
+    ocr_confidences: list[float] = []
+    page_texts: list[str] = []
+    page_preview_urls: list[str] = []
+    ingest_notes: list[str] = []
+    tables_chunks: list[str] = []
+    hidden_chunks: list[str] = []
+
+    with pdfplumber.open(str(pdf_path)) as plumber_pdf:
+        for idx, p_page in enumerate(plumber_pdf.pages, start=1):
+            # Render crisp preview PNG for UI document inspector
+            preview_name = f"{file_sha256[:12]}_p{idx}.png"
+            preview_path = previews_dir / preview_name
+            pdfium_page = pdfium_doc[idx - 1]
+            if not preview_path.exists():
+                pil_prev = pdfium_page.render(scale=PREVIEW_SCALE).to_pil()  # pyright: ignore[reportArgumentType]
+                pil_prev.save(str(preview_path), format="PNG")
+            page_preview_urls.append(f"/api/previews/{preview_name}")
+
+            text = (p_page.extract_text(layout=True) or p_page.extract_text() or "").strip()
+            if len(text) >= 40:
+                digital_pages += 1
+                digital_char_count += len(text)
+                page_texts.append(f"--- PAGE {idx} (DIGITAL TEXT) ---\n{text}")
+
+                try:
+                    hidden = _find_hidden_text(p_page)
+                    if hidden:
+                        hidden_chunks.append(f"[Page {idx}] {hidden}")
+                        ingest_notes.append(
+                            f"Page {idx}: found {len(hidden)} chars of text invisible to a human reader "
+                            "(microscopic or near-white font)."
+                        )
+                except Exception as exc:  # never let a heuristic break ingestion
+                    ingest_notes.append(f"Page {idx} hidden-text scan skipped: {exc}")
+
+                try:
+                    tables = p_page.extract_tables() or []
+                    for t_idx, table in enumerate(tables, start=1):
+                        cleaned_rows = []
+                        for row in table:
+                            cells = [str(c).replace("\n", " ").strip() if c is not None else "" for c in row]
+                            if any(cells):
+                                cleaned_rows.append(" | ".join(cells))
+                        if cleaned_rows:
+                            tables_chunks.append(f"[Page {idx} Table {t_idx}]\n" + "\n".join(cleaned_rows))
+                except Exception as exc:
+                    ingest_notes.append(f"Page {idx} table parse note: {exc}")
+            else:
+                # Scanned / image-only page -> render @ 300 DPI + OpenCV deskew + RapidOCR
+                ocr_pages += 1
+                pil_ocr = pdfium_page.render(scale=OCR_SCALE).to_pil().convert("RGB")  # pyright: ignore[reportArgumentType]
+                rgb_arr = np.array(pil_ocr)
+                bgr_img = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2BGR)
+                deskewed, skew_angle = _deskew_image(bgr_img)
+                if abs(skew_angle) > 0:
+                    ingest_notes.append(f"Page {idx}: Deskewed scanned image by {skew_angle:+.2f} degrees.")
+
+                ocr_engine = get_ocr_engine()
+                ocr_result, _ = ocr_engine(deskewed)
+                if not ocr_result or len(ocr_result) < 3:
+                    ocr_result, _ = ocr_engine(bgr_img)
+
+                ocr_text, avg_conf = _group_ocr_lines(ocr_result or [])
+                ocr_char_count += len(ocr_text)
+                if avg_conf is not None:
+                    ocr_confidences.append(avg_conf)
+                ingest_notes.append(
+                    f"Page {idx}: Digital text layer empty ({len(text)} chars); "
+                    f"executed RapidOCR ({len(ocr_text)} chars, avg confidence {avg_conf or 0:.1%})."
+                )
+                page_texts.append(f"--- PAGE {idx} (OCR SCANNED) ---\n{ocr_text}")
+
+    pdfium_doc.close()
+
+    if ocr_pages == 0:
+        method = "digital_text"
+    elif digital_pages == 0:
+        method = "ocr_scanned"
+    else:
+        method = "hybrid_ocr"
+
+    overall_ocr_conf = (
+        round(sum(ocr_confidences) / len(ocr_confidences), 3) if ocr_confidences else None
+    )
+
+    if method == "digital_text":
+        ingest_notes.append(
+            f"Extracted {digital_char_count} characters cleanly across {page_count} digital page(s)."
+        )
+
+    return DocumentIngestResult(
+        filename=pdf_path.name,
+        file_path=str(pdf_path),
+        file_sha256=file_sha256,
+        page_count=page_count,
+        extraction_method=method,
+        raw_text="\n\n".join(page_texts),
+        tables_text="\n\n".join(tables_chunks),
+        digital_char_count=digital_char_count,
+        ocr_char_count=ocr_char_count,
+        ocr_confidence=overall_ocr_conf,
+        ocr_pages_processed=ocr_pages,
+        hidden_text="\n".join(hidden_chunks),
+        page_preview_urls=page_preview_urls,
+        ingest_notes=ingest_notes,
+    )
