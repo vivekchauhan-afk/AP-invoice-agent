@@ -215,3 +215,173 @@ def check_bank_details(
     )
 
 
+def verify_completeness_and_math(
+    extracted: ExtractedInvoice,
+    rules_cfg: BusinessRulesConfig,
+) -> tuple[MathVerification, list[RuleCheck]]:
+    """Verify mandatory AP audit fields and deterministic invoice arithmetic."""
+    checks: list[RuleCheck] = []
+
+    # 1. Critical Audit Fields Check
+    missing: list[str] = []
+    if not (extracted.invoice_number and extracted.invoice_number.strip()):
+        missing.append("invoice_number")
+    if not (extracted.invoice_date and extracted.invoice_date.strip()):
+        missing.append("invoice_date")
+    if not (extracted.vendor_name and extracted.vendor_name.strip()):
+        missing.append("vendor_name")
+    if extracted.total_amount is None or extracted.total_amount <= 0:
+        missing.append("total_amount")
+
+    if missing:
+        checks.append(
+            RuleCheck(
+                rule_id="RULE-CMP-01",
+                rule_name="Required fields present",
+                category="completeness",
+                status="FAIL",
+                summary=f"Missing required invoice field(s): {', '.join(missing)}.",
+                details={"missing_fields": missing},
+            )
+        )
+    else:
+        checks.append(
+            RuleCheck(
+                rule_id="RULE-CMP-01",
+                rule_name="Required fields present",
+                category="completeness",
+                status="PASS",
+                summary="Vendor, invoice number, invoice date and total are all present.",
+                details={"missing_fields": []},
+            )
+        )
+
+    # 2. Deterministic Math Check (never rely on LLM math)
+    tol = max(rules_cfg.math_rounding_tolerance, 0.05)
+    notes: list[str] = []
+    line_errors: list[str] = []
+
+    item_totals: list[float] = []
+    for idx, li in enumerate(extracted.line_items, start=1):
+        if li.quantity is not None and li.unit_price is not None and li.line_total is not None:
+            expected_li = round(li.quantity * li.unit_price, 2)
+            if abs(expected_li - li.line_total) > tol:
+                line_errors.append(
+                    f"Line {idx} ({li.description}): {li.quantity} x ${li.unit_price:,.2f} = "
+                    f"${expected_li:,.2f}, printed ${li.line_total:,.2f}."
+                )
+        if li.line_total is not None:
+            item_totals.append(float(li.line_total))
+
+    line_sum = round(sum(item_totals), 2) if item_totals else None
+    stated_sub = round(float(extracted.subtotal), 2) if extracted.subtotal is not None else None
+    stated_tax = round(float(extracted.tax_amount), 2) if extracted.tax_amount is not None else None
+    shipping = round(float(extracted.shipping_or_fees), 2) if extracted.shipping_or_fees is not None else 0.0
+    stated_total = round(float(extracted.total_amount), 2) if extracted.total_amount is not None else None
+
+    computed_pre_tax: Optional[float] = None
+    computed_tax: Optional[float] = stated_tax
+    computed_total: Optional[float] = None
+    discrepancy: Optional[float] = None
+    math_passed = True
+    math_status = "PASS"
+
+    if line_errors:
+        math_passed = False
+        math_status = "FAIL"
+        notes.extend(line_errors)
+
+    if extracted.tax_treatment == "embedded" and stated_total is not None:
+        # Handle embedded tax gracefully (back-calculate implied tax if rate is known)
+        if extracted.tax_rate_percent and extracted.tax_rate_percent > 0:
+            rate = float(extracted.tax_rate_percent) / 100.0
+            computed_pre_tax = round(stated_total / (1.0 + rate), 2)
+            computed_tax = round(stated_total - computed_pre_tax, 2)
+            notes.append(
+                f"Tax embedded at {extracted.tax_rate_percent:.2f}%: back-calculated pre-tax "
+                f"${computed_pre_tax:,.2f} + implied tax ${computed_tax:,.2f} = ${stated_total:,.2f}."
+            )
+        else:
+            computed_pre_tax = stated_sub or line_sum
+            notes.append("Tax marked embedded in line totals without separated rate.")
+
+        if line_sum is not None:
+            # Embedded invoices may list tax-inclusive lines summing to total_amount OR pre-tax lines
+            diff_inclusive = abs((line_sum + shipping) - stated_total)
+            diff_pretax = abs((line_sum + (computed_tax or 0.0) + shipping) - stated_total)
+            min_diff = min(diff_inclusive, diff_pretax)
+            if min_diff > max(tol, 0.25):
+                math_passed = False
+                math_status = "FAIL"
+                discrepancy = round(stated_total - (line_sum + shipping), 2)
+                notes.append(
+                    f"Line items sum (${line_sum:,.2f}) does not reconcile with stated total (${stated_total:,.2f})."
+                )
+            else:
+                computed_total = stated_total
+                math_status = "WARN" if math_status == "PASS" else math_status
+    else:
+        # Separated, exempt, or unclear tax
+        base_sub = line_sum if line_sum is not None else stated_sub
+        if line_sum is not None and stated_sub is not None:
+            sub_diff = round(stated_sub - line_sum, 2)
+            if abs(sub_diff) > tol:
+                math_passed = False
+                math_status = "FAIL"
+                notes.append(
+                    f"Subtotal mismatch: line items sum to ${line_sum:,.2f}, printed subtotal is ${stated_sub:,.2f}."
+                )
+
+        if base_sub is not None and stated_total is not None:
+            computed_pre_tax = base_sub
+            tax_val = stated_tax or 0.0
+            computed_total = round(base_sub + tax_val + shipping, 2)
+            discrepancy = round(stated_total - computed_total, 2)
+            if abs(discrepancy) > tol:
+                math_passed = False
+                math_status = "FAIL"
+                notes.append(
+                    f"Arithmetic discrepancy of ${discrepancy:+,.2f}: line items (${base_sub:,.2f}) + "
+                    f"tax (${tax_val:,.2f}) + fees (${shipping:,.2f}) = ${computed_total:,.2f}, "
+                    f"but invoice states Total Due ${stated_total:,.2f}."
+                )
+            else:
+                notes.append(
+                    f"Verified line items (${base_sub:,.2f}) + tax (${tax_val:,.2f}) + "
+                    f"fees (${shipping:,.2f}) = ${computed_total:,.2f} matches printed total."
+                )
+
+    math_ver = MathVerification(
+        passed=math_passed,
+        status=math_status,  # type: ignore[arg-type]
+        line_items_sum=line_sum,
+        computed_pre_tax=computed_pre_tax,
+        computed_tax=computed_tax,
+        computed_total=computed_total,
+        stated_subtotal=stated_sub,
+        stated_tax=stated_tax,
+        stated_total=stated_total,
+        discrepancy_amount=discrepancy,
+        notes=notes,
+    )
+
+    if math_status == "PASS":
+        math_summary = notes[0] if notes else "Invoice arithmetic verified."
+    elif math_status == "WARN":
+        math_summary = notes[0] if notes else "Embedded tax reconciled cleanly via back-calculation."
+    else:
+        math_summary = " ".join(notes) if notes else "Invoice arithmetic check failed."
+
+    checks.append(
+        RuleCheck(
+            rule_id="RULE-MTH-01",
+            rule_name="Line items and totals add up",
+            category="math",
+            status=math_status,  # type: ignore[arg-type]
+            summary=math_summary,
+            details=math_ver.model_dump(),
+        )
+    )
+    return math_ver, checks
+
+
