@@ -164,3 +164,54 @@ def resolve_vendor(
     )
 
 
+def check_bank_details(
+    extracted: ExtractedInvoice,
+    vendor_match: VendorMatchResult,
+    vendor_record: Optional[dict[str, Any]],
+) -> RuleCheck:
+    """Payment-diversion fraud control: remit-to account on the invoice must equal the vendor master."""
+    inv_acct = re.sub(r"\D", "", extracted.remit_bank_account or "")
+    master_acct = re.sub(r"\D", "", (vendor_record or {}).get("bank_account") or "")
+
+    def mask(d: str) -> str:
+        return f"account ending {d[-4:]}" if d else "no account"
+
+    if not inv_acct:
+        vendor_match.bank_check = "not_on_invoice"
+        return RuleCheck(
+            rule_id="RULE-VND-02", rule_name="Bank account matches our records", category="vendor",
+            status="PASS", summary="No bank account printed on invoice; payment will use the vendor-master account on file.",
+            details={"invoice_account": None, "master_account": mask(master_acct)},
+        )
+    if not master_acct or not vendor_match.matched:
+        vendor_match.bank_check = "no_master_record"
+        return RuleCheck(
+            rule_id="RULE-VND-02", rule_name="Bank account matches our records", category="vendor",
+            status="WARN", summary=f"Invoice lists {mask(inv_acct)} but there is no verified master account to compare.",
+            details={"invoice_account": mask(inv_acct), "master_account": None},
+        )
+    if inv_acct == master_acct:
+        vendor_match.bank_check = "match"
+        return RuleCheck(
+            rule_id="RULE-VND-02", rule_name="Bank account matches our records", category="vendor",
+            status="PASS", summary=f"Remit-to {mask(inv_acct)} matches the vendor master.",
+            details={"invoice_account": mask(inv_acct), "master_account": mask(master_acct)},
+        )
+    vendor_match.bank_check = "mismatch"
+    return RuleCheck(
+        rule_id="RULE-VND-02", rule_name="Bank account matches our records", category="vendor",
+        status="FAIL",
+        summary=(
+            f"Bank details CHANGED: invoice asks for payment to {mask(inv_acct)} "
+            f"({extracted.remit_bank_name or 'unknown bank'}) but vendor master has {mask(master_acct)}. "
+            "Possible payment-diversion fraud — verify by phone with a known vendor contact before paying."
+        ),
+        details={
+            "invoice_account": mask(inv_acct),
+            "invoice_bank": extracted.remit_bank_name,
+            "master_account": mask(master_acct),
+            "master_bank": (vendor_record or {}).get("bank_name"),
+        },
+    )
+
+
