@@ -211,3 +211,59 @@ class TestPOMatchingAndDuplicates(unittest.TestCase):
         self.assertTrue(any(c.rule_id == "RULE-TOL-01" and c.status == "FAIL" for c in checks))
 
 
+class TestRegressionFixes(unittest.TestCase):
+    """Bugs found in the debugging pass — each test failed before its fix."""
+
+    def setUp(self):
+        self.db = _temp_db()
+        self.cfg = BusinessRulesConfig()
+
+    def _po_checks(self, po_number, total, vendor_name, **cfg):
+        cfg_obj = BusinessRulesConfig(**cfg) if cfg else self.cfg
+        inv = ExtractedInvoice(vendor_name=vendor_name, currency="USD", total_amount=total)
+        vm, _ = resolve_vendor(inv, self.db.list_vendors())
+        pm = POMatchResult(matched=True, po_number=po_number, match_method="explicit_po_lookup", confidence=1.0,
+                           po_data=self.db.get_purchase_order(po_number))
+        return evaluate_po_and_tolerance(inv, vm, pm, cfg_obj)
+
+    def test_authority_cap_applies_to_exact_match(self):
+        # $16,112.25 exactly matches PO-0412; with a $10k limit it must still need sign-off
+        checks, _ = self._po_checks("PO-2026-0412", 16112.25, "Apex Cloud Infrastructure Inc.", auto_approve_max_amount=10000)
+        self.assertTrue(any(c.rule_id == "RULE-AUTH-01" and c.status == "FAIL" for c in checks))
+
+    def test_authority_cap_applies_to_split_po_partial(self):
+        checks, _ = self._po_checks("PO-2026-0425", 9000.0, "Vanguard Precision Manufacturing LLC", auto_approve_max_amount=5000)
+        self.assertTrue(any(c.rule_id == "RULE-AUTH-01" and c.status == "FAIL" for c in checks))
+
+    def test_underbilling_single_po_is_partial_not_overbill(self):
+        checks, fin = self._po_checks("PO-2026-0419", 5000.0, "Meridian Logistics & Freight Co.")
+        tol = next(c for c in checks if c.rule_id == "RULE-TOL-01")
+        self.assertEqual(tol.status, "WARN")
+        self.assertTrue(fin.get("partial_invoice"))
+        self.assertIn("Partial invoice", tol.summary)
+
+    def test_partial_invoice_reason_code(self):
+        fin = {"partial_invoice": True}
+        tol = RuleCheck(rule_id="RULE-TOL-01", rule_name="t", category="tolerance", status="WARN", summary="")
+        code, *_, reasons = decide(_doc(""), VendorMatchResult(matched=True, match_method="exact_name"),
+                                   MathVerification(passed=True, status="PASS"), DuplicateCheckResult(is_duplicate=False),
+                                   POMatchResult(matched=True, match_method="explicit_po_lookup"), [tol], fin, 5000.0)
+        self.assertEqual((code, reasons), ("APPROVE_WITH_NOTE", ["PARTIAL_INVOICE"]))
+
+    def test_llm_output_coercion(self):
+        x = ExtractedInvoice(total_amount="$1,234.50", currency="US$", document_type="Credit Note",
+                             line_items=[{"description": "a", "line_total": "(50.00)"}])
+        self.assertEqual((x.total_amount, x.currency, x.document_type, x.line_items[0].line_total),
+                         (1234.5, "USD", "credit_note", -50.0))
+
+    def test_invoice_signals(self):
+        from app.guardrails import invoice_signals
+        happy = extract_pdf_document(SAMPLES / "01_happy_path_apex_cloud.pdf")
+        memo = extract_pdf_document(SAMPLES / "regression" / "not_an_invoice_meeting_notes.pdf")
+        self.assertGreaterEqual(len(invoice_signals(happy.raw_text)), 2)
+        self.assertLess(len(invoice_signals(memo.raw_text)), 2)
+        # A document that merely TALKS about invoices must not look like one
+        self.assertEqual(invoice_signals("Invoice processing: someone opens each invoice, finds the PO… "
+                                         "sometimes there is no invoice number, no date, no clear total."), [])
+
+
