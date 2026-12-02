@@ -233,3 +233,71 @@ def build_02_scanned_implied_po(path: Path) -> None:
     c.save()
 
 
+def build_03_split_po_overbill(path: Path) -> None:
+    """Split/Partial PO billing exceeding remaining balance ($18,500 billed vs $16,000 left)."""
+    c = canvas.Canvas(str(path), pagesize=LETTER)
+    w, h = LETTER
+
+    c.setFillColor(colors.HexColor("#1E3A5F"))
+    c.rect(0, h - 90, w, 90, fill=1, stroke=0)
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 18)
+    c.drawString(50, h - 42, "VANGUARD PRECISION MANUFACTURING LLC")
+    c.setFont("Helvetica", 9.5)
+    c.drawString(50, h - 62, "1420 Industrial Parkway, Austin, TX 78758  |  Tax ID: 82-4910283")
+    c.drawRightString(w - 50, h - 45, "MILESTONE INVOICE")
+
+    y = h - 128
+    c.setFillColor(colors.HexColor("#0F172A"))
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(50, y, "BILL TO:")
+    c.setFont("Helvetica", 9.5)
+    c.drawString(50, y - 16, "Zamp Demo Operations Corp.")
+    c.drawString(50, y - 30, "Hardware Ops (Cost Center CC-305) - Attn: Priya Nair")
+
+    meta = [
+        ("Invoice Number:", "INV-VPM-302"),
+        ("Invoice Date:", "2026-11-20"),
+        ("Due Date:", "2027-01-04"),
+        ("Purchase Order:", "PO-2026-0425"),
+        ("Billing Stage:", "Milestone 2 (Final Delivery)"),
+        ("Terms / Currency:", "Net 45 / USD"),
+    ]
+    my = y
+    for lbl, val in meta:
+        c.setFont("Helvetica-Bold", 9)
+        c.setFillColor(colors.HexColor("#475569"))
+        c.drawRightString(w - 175, my, lbl)
+        c.setFont("Helvetica-Bold" if "PO" in lbl or "Invoice Number" in lbl else "Helvetica", 9.5)
+        c.setFillColor(colors.HexColor("#0F172A"))
+        c.drawRightString(w - 50, my, val)
+        my -= 16
+
+    headers = ["Line Item Description", "Qty", "Unit Price", "Line Total"]
+    rows = [
+        ["Custom Anodized Aluminum Enclosures Rev-C (Final Batch)", "80", "$200.00", "$16,000.00"],
+        ["Expedited CNC Tooling & Rush Handling Surcharge", "1", "$2,500.00", "$2,500.00"],
+    ]
+    bottom_y = _draw_table(
+        c, 50, h - 255, [285, 50, 85, 92], headers, rows, header_bg=colors.HexColor("#1E3A5F")
+    )
+
+    ty = bottom_y - 28
+    for lbl, val, bold in [
+        ("Subtotal:", "$18,500.00", False),
+        ("Tax (Resale Exempt Certificate #TX-8841):", "$0.00", False),
+        ("TOTAL AMOUNT DUE:", "$18,500.00", True),
+    ]:
+        c.setFont("Helvetica-Bold" if bold else "Helvetica", 11 if bold else 9.5)
+        c.setFillColor(colors.HexColor("#0F172A"))
+        c.drawRightString(w - 150, ty, lbl)
+        c.drawRightString(w - 50, ty, val)
+        ty -= 20
+
+    c.setFont("Helvetica", 8.5)
+    c.setFillColor(colors.HexColor("#64748B"))
+    c.drawString(50, 72, "Prior Milestone 1 Invoice INV-VPM-301 ($24,000.00) settled Nov 04, 2026.")
+    c.drawString(50, 58, "Remit to ar@vanguardprecision.example.com")
+    c.save()
+
+
