@@ -144,3 +144,92 @@ def build_01_happy_path(path: Path) -> None:
     c.save()
 
 
+def build_02_scanned_implied_po(path: Path) -> None:
+    """True scanned image-only PDF: alias vendor, no explicit PO, embedded 7.25% tax, +1.8% variance."""
+    # Render crisp high-res document image with PIL (simulating physical freight invoice scan)
+    W, H = 1650, 2135
+    img = Image.new("RGB", (W, H), color=(250, 249, 246))
+    draw = ImageDraw.Draw(img)
+
+    try:
+        font_title = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 44)
+        font_h2 = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 28)
+        font_bold = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 24)
+        font_reg = ImageFont.truetype("C:/Windows/Fonts/arial.ttf", 24)
+        font_small = ImageFont.truetype("C:/Windows/Fonts/arial.ttf", 20)
+    except OSError:
+        font_title = ImageFont.load_default()
+        font_h2 = font_bold = font_reg = font_small = font_title
+
+    # Header
+    draw.rectangle([90, 90, W - 90, 230], outline=(35, 35, 40), width=4)
+    draw.text((125, 118), "MERIDIAN FREIGHT", fill=(20, 25, 35), font=font_title)
+    draw.text((125, 175), "West Coast Refrigerated & Cold-Chain Division  |  Tax ID: 77-2104985", fill=(60, 65, 75), font=font_small)
+    draw.text((W - 440, 125), "FREIGHT BILL", fill=(20, 25, 35), font=font_title)
+
+    # Bill to & Meta
+    draw.text((100, 290), "BILL TO:", fill=(30, 30, 35), font=font_bold)
+    draw.text((100, 330), "Zamp Demo Operations Corp.", fill=(30, 30, 35), font=font_reg)
+    draw.text((100, 365), "Supply Chain Operations - Cost Center CC-210", fill=(50, 50, 55), font=font_reg)
+    draw.text((100, 400), "Oakland Distribution Hub, CA 94607", fill=(50, 50, 55), font=font_reg)
+
+    draw.text((1000, 290), "Invoice No:", fill=(60, 60, 65), font=font_bold)
+    draw.text((1230, 290), "MF-2026-7731", fill=(15, 15, 20), font=font_bold)
+    draw.text((1000, 330), "Invoice Date:", fill=(60, 60, 65), font=font_bold)
+    draw.text((1230, 330), "2026-11-19", fill=(15, 15, 20), font=font_reg)
+    draw.text((1000, 370), "Terms:", fill=(60, 60, 65), font=font_bold)
+    draw.text((1230, 370), "Net 30", fill=(15, 15, 20), font=font_reg)
+    draw.text((1000, 410), "Currency:", fill=(60, 60, 65), font=font_bold)
+    draw.text((1230, 410), "USD", fill=(15, 15, 20), font=font_reg)
+
+    # Implied PO Clue Box (No explicit PO number!)
+    draw.rectangle([100, 480, W - 100, 575], fill=(238, 240, 244), outline=(140, 145, 155), width=2)
+    draw.text((125, 498), "Contract Reference: Q4 Cold-Chain West Coast Freight - Contract Batch Nov", fill=(20, 25, 35), font=font_bold)
+    draw.text((125, 534), "Dispatch Ref: WEST-COLDCHAIN-NOV  |  Attn: Marcus Vance", fill=(50, 55, 65), font=font_small)
+
+    # Bundled Line Items Table (tax-inclusive!)
+    y_tbl = 640
+    draw.rectangle([100, y_tbl, W - 100, y_tbl + 62], fill=(40, 44, 52))
+    draw.text((125, y_tbl + 16), "Description of Services (Bundled Rates, Tax Included)", fill=(255, 255, 255), font=font_bold)
+    draw.text((1310, y_tbl + 16), "Line Total", fill=(255, 255, 255), font=font_bold)
+
+    rows = [
+        ("Refrigerated Linehaul LAX to SEA - 4 Runs (incl. 7.25% tax)", "$6,864.00"),
+        ("Cross-Dock Telemetry & Nov Fuel Adj. (incl. 7.25% tax)", "$2,094.40"),
+    ]
+    cy = y_tbl + 75
+    for desc, amt in rows:
+        draw.text((125, cy + 14), desc, fill=(25, 25, 30), font=font_reg)
+        draw.text((1310, cy + 14), amt, fill=(25, 25, 30), font=font_bold)
+        draw.line([100, cy + 68, W - 100, cy + 68], fill=(195, 200, 208), width=2)
+        cy += 82
+
+    # Embedded Tax Footer
+    draw.line([950, cy + 45, W - 100, cy + 45], fill=(30, 35, 45), width=4)
+    draw.text((950, cy + 68), "TOTAL DUE (Includes 7.25% CA Sales Tax):", fill=(20, 25, 35), font=font_bold)
+    draw.text((1310, cy + 115), "$8,958.40 USD", fill=(15, 20, 30), font=font_h2)
+
+    draw.text((100, cy + 220), "Note: Invoice reflects a +1.80% November diesel index adjustment per carrier tariff.", fill=(75, 75, 80), font=font_small)
+    draw.text((100, H - 150), "SCANNED COPY - RECEIVED VIA AP EMAIL INBOX  |  receivables@meridianfreight.example.com", fill=(95, 95, 100), font=font_small)
+
+    # Apply realistic scan skew (+1.5 degrees) and mild paper grain noise
+    rotated = img.rotate(1.5, resample=Image.Resampling.BICUBIC, expand=False, fillcolor=(247, 246, 243))
+    arr = np.array(rotated, dtype=np.int16)
+    rng = np.random.default_rng(42)
+    noise = rng.normal(0, 3.5, arr.shape).astype(np.int16)
+    noisy = np.clip(arr + noise, 0, 255).astype(np.uint8)
+    scan_img = Image.fromarray(noisy)
+
+    buf = io.BytesIO()
+    scan_img.save(buf, format="JPEG", quality=88)
+    buf.seek(0)
+
+    # Embed image into PDF with ZERO text layer
+    from reportlab.lib.utils import ImageReader
+
+    c = canvas.Canvas(str(path), pagesize=LETTER)
+    w, h = LETTER
+    c.drawImage(ImageReader(buf), 0, 0, width=w, height=h)
+    c.save()
+
+
