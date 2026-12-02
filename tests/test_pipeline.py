@@ -122,3 +122,38 @@ class TestGuardrails(unittest.TestCase):
         self.assertEqual(unverified_numbers("Total $16,412.25.", facts), ["16,412.25"])
 
 
+class TestVendorBankAndMath(unittest.TestCase):
+    def test_vendor_alias_and_pending(self):
+        vendors = _temp_db().list_vendors()
+        vm, rule = resolve_vendor(ExtractedInvoice(vendor_name="Meridian Freight", vendor_tax_id="77-2104985"), vendors)
+        self.assertEqual((vm.vendor_id, rule.status), ("VND-1004", "PASS"))
+        vm2, rule2 = resolve_vendor(ExtractedInvoice(vendor_name="Cobalt Data Brokers Corp."), vendors)
+        self.assertEqual((vm2.approval_status, rule2.status), ("PENDING_ONBOARDING", "FAIL"))
+
+    def test_bank_change_detected(self):
+        vendors = _temp_db().list_vendors()
+        rec = next(v for v in vendors if v["vendor_id"] == "VND-1001")
+        vm, _ = resolve_vendor(ExtractedInvoice(vendor_name="Apex Cloud Infrastructure Inc."), vendors)
+        same = check_bank_details(ExtractedInvoice(remit_bank_account="8840192841"), vm, rec)
+        changed = check_bank_details(ExtractedInvoice(remit_bank_account="4471029385"), vm, rec)
+        self.assertEqual((same.status, changed.status), ("PASS", "FAIL"))
+        self.assertEqual(vm.bank_check, "mismatch")
+
+    def test_math_embedded_and_mismatch(self):
+        cfg = BusinessRulesConfig()
+        emb = ExtractedInvoice(vendor_name="M", invoice_number="1", invoice_date="2026-11-19", tax_treatment="embedded",
+                               tax_rate_percent=7.25, total_amount=8958.40,
+                               line_items=[ExtractedLineItem(description="a", line_total=6864.00),
+                                           ExtractedLineItem(description="b", line_total=2094.40)])
+        mv, _ = verify_completeness_and_math(emb, cfg)
+        self.assertTrue(mv.passed)
+        self.assertEqual((mv.computed_pre_tax, mv.computed_tax), (8352.82, 605.58))
+        broken = ExtractedInvoice(vendor_name="B", total_amount=7150.0, line_items=[
+            ExtractedLineItem(description="x", quantity=12, unit_price=400.0, line_total=4800.0),
+            ExtractedLineItem(description="y", quantity=1, unit_price=1600.0, line_total=1600.0)])
+        mv2, checks2 = verify_completeness_and_math(broken, cfg)
+        self.assertFalse(mv2.passed)
+        self.assertEqual(mv2.discrepancy_amount, 750.0)
+        self.assertTrue(any(c.rule_id == "RULE-CMP-01" and c.status == "FAIL" for c in checks2))
+
+
