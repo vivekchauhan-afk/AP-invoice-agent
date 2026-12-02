@@ -414,3 +414,18 @@ async def process_upload(
     )
 
 
+# ── SPA ───────────────────────────────────────────────────────────────────────────
+@app.get("/{full_path:path}", response_class=HTMLResponse, include_in_schema=False)
+def spa(full_path: str):
+    if full_path.startswith("api/"):
+        raise HTTPException(404, "Not found")
+    index = FRONTEND_DIST / "index.html"
+    if not index.exists():
+        return HTMLResponse(
+            "<h2>Frontend not built.</h2><p>Run <code>cd frontend && npm install && npm run build</code>.</p>",
+            status_code=503,
+        )
+    candidate = (FRONTEND_DIST / full_path).resolve()
+    if full_path and candidate.is_file() and FRONTEND_DIST.resolve() in candidate.parents:
+        return FileResponse(candidate)
+    return HTMLResponse(index.read_text(encoding="utf-8"))
