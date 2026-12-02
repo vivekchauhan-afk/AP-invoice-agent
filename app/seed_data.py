@@ -375,3 +375,98 @@ def seed_database(db: LedgerDB, reset: bool = False) -> None:
             purchase_orders,
         )
 
+        # Seed two prior historical invoice runs so split-PO balance & duplicate detection
+        # are grounded in real prior ledger records!
+        seeded_runs = [
+            {
+                "run_id": "RUN-HIST-001",
+                "created_at": "2026-11-04T14:22:00Z",
+                "filename": "INV-VPM-301_milestone1.pdf",
+                "file_path": "",
+                "file_sha256": "seed-sha-vpm-301",
+                "is_seeded_history": 1,
+                "vendor_id": "VND-1002",
+                "vendor_name_extracted": "Vanguard Precision Manufacturing LLC",
+                "invoice_number": "INV-VPM-301",
+                "invoice_number_norm": normalize_invoice_id("INV-VPM-301"),
+                "invoice_date": "2026-11-04",
+                "po_number": "PO-2026-0425",
+                "currency": "USD",
+                "subtotal_amount": 24000.00,
+                "tax_amount": 0.00,
+                "total_amount": 24000.00,
+                "extraction_method": "digital_text",
+                "decision": "AUTO_APPROVE",
+                "decision_label": "Auto-Approved (Milestone 1)",
+                "severity": "success",
+                "executive_summary": (
+                    "Prior Milestone 1 invoice (120 of 200 CNC enclosures @ $200/unit = $24,000.00) "
+                    "approved against split-billing PO-2026-0425, leaving $16,000.00 remaining."
+                ),
+                "savings_protected": 0.0,
+                "processing_ms": 1420,
+                "model_used": "openai/gpt-oss-120b",
+                "result_json": json.dumps(
+                    {
+                        "seeded": True,
+                        "note": "Milestone 1 partial draw on PO-2026-0425 ($24,000 of $40,000).",
+                    }
+                ),
+            },
+            {
+                "run_id": "RUN-HIST-002",
+                "created_at": "2026-11-12T09:15:00Z",
+                "filename": "INV-NRD-509_soc2_audit.pdf",
+                "file_path": "",
+                "file_sha256": "seed-sha-nrd-509",
+                "is_seeded_history": 1,
+                "vendor_id": "VND-1003",
+                "vendor_name_extracted": "Nordic Security Audits Ltd.",
+                "invoice_number": "INV-NRD-509",
+                "invoice_number_norm": normalize_invoice_id("INV-NRD-509"),
+                "invoice_date": "2026-11-12",
+                "po_number": "PO-2026-0431",
+                "currency": "USD",
+                "subtotal_amount": 9500.00,
+                "tax_amount": 0.00,
+                "total_amount": 9500.00,
+                "extraction_method": "digital_text",
+                "decision": "AUTO_APPROVE",
+                "decision_label": "Auto-Approved & Paid",
+                "severity": "success",
+                "executive_summary": (
+                    "Original SOC2 penetration test invoice INV-NRD-509 ($9,500.00) matched "
+                    "PO-2026-0431 exactly and was settled on Nov 12, 2026."
+                ),
+                "savings_protected": 0.0,
+                "processing_ms": 1310,
+                "model_used": "openai/gpt-oss-120b",
+                "result_json": json.dumps(
+                    {
+                        "seeded": True,
+                        "note": "Settled original invoice for PO-2026-0431 ($9,500.00).",
+                    }
+                ),
+            },
+        ]
+
+        for r in seeded_runs:
+            conn.execute(
+                """
+                INSERT INTO invoice_runs (
+                    run_id, created_at, filename, file_path, file_sha256, is_seeded_history,
+                    vendor_id, vendor_name_extracted, invoice_number, invoice_number_norm,
+                    invoice_date, po_number, currency, subtotal_amount, tax_amount, total_amount,
+                    extraction_method, decision, decision_label, severity, executive_summary,
+                    savings_protected, processing_ms, model_used, result_json
+                ) VALUES (
+                    :run_id, :created_at, :filename, :file_path, :file_sha256, :is_seeded_history,
+                    :vendor_id, :vendor_name_extracted, :invoice_number, :invoice_number_norm,
+                    :invoice_date, :po_number, :currency, :subtotal_amount, :tax_amount, :total_amount,
+                    :extraction_method, :decision, :decision_label, :severity, :executive_summary,
+                    :savings_protected, :processing_ms, :model_used, :result_json
+                )
+                """,
+                r,
+            )
+
