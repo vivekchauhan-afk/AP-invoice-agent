@@ -140,3 +140,31 @@ def read_token(token: str, now: Optional[float] = None) -> Optional[dict[str, An
 
 # ── login throttling ──────────────────────────────────────────────────────────────
 
+MAX_FAILURES = 5
+LOCK_SECONDS = 60
+_failures: dict[str, list[float]] = {}
+_fail_lock = threading.Lock()
+
+
+def seconds_locked(username: str) -> int:
+    with _fail_lock:
+        recent = [t for t in _failures.get(username, []) if time.time() - t < LOCK_SECONDS]
+        _failures[username] = recent
+        if len(recent) >= MAX_FAILURES:
+            return int(LOCK_SECONDS - (time.time() - recent[0])) + 1
+        return 0
+
+
+def record_failure(username: str) -> None:
+    with _fail_lock:
+        _failures.setdefault(username, []).append(time.time())
+
+
+def clear_failures(username: str) -> None:
+    with _fail_lock:
+        _failures.pop(username, None)
+
+
+# ── demo accounts ─────────────────────────────────────────────────────────────────
+
+
