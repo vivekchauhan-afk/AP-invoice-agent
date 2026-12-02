@@ -33,3 +33,104 @@ class LedgerDB:
         finally:
             conn.close()
 
+    def init_schema(self) -> None:
+        with self.connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS vendors (
+                    vendor_id TEXT PRIMARY KEY,
+                    legal_name TEXT NOT NULL,
+                    aliases_json TEXT NOT NULL DEFAULT '[]',
+                    tax_id TEXT NOT NULL DEFAULT '',
+                    approval_status TEXT NOT NULL DEFAULT 'APPROVED',
+                    payment_terms TEXT NOT NULL DEFAULT 'Net 30',
+                    default_gl_account TEXT NOT NULL DEFAULT '6000-General Expense',
+                    contact_email TEXT NOT NULL DEFAULT '',
+                    bank_name TEXT NOT NULL DEFAULT '',
+                    bank_account TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS purchase_orders (
+                    po_number TEXT PRIMARY KEY,
+                    vendor_id TEXT NOT NULL,
+                    po_date TEXT NOT NULL,
+                    department TEXT NOT NULL,
+                    cost_center TEXT NOT NULL,
+                    project_code TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL,
+                    currency TEXT NOT NULL DEFAULT 'USD',
+                    subtotal_amount REAL NOT NULL,
+                    tax_rate_percent REAL NOT NULL DEFAULT 0.0,
+                    total_amount REAL NOT NULL,
+                    invoiced_to_date REAL NOT NULL DEFAULT 0.0,
+                    line_items_json TEXT NOT NULL DEFAULT '[]',
+                    status TEXT NOT NULL DEFAULT 'OPEN',
+                    allow_split_billing INTEGER NOT NULL DEFAULT 1,
+                    buyer_name TEXT NOT NULL DEFAULT '',
+                    buyer_email TEXT NOT NULL DEFAULT '',
+                    FOREIGN KEY (vendor_id) REFERENCES vendors(vendor_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS invoice_runs (
+                    run_id TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    filename TEXT NOT NULL,
+                    file_path TEXT NOT NULL DEFAULT '',
+                    file_sha256 TEXT NOT NULL DEFAULT '',
+                    is_seeded_history INTEGER NOT NULL DEFAULT 0,
+                    vendor_id TEXT,
+                    vendor_name_extracted TEXT,
+                    invoice_number TEXT,
+                    invoice_number_norm TEXT,
+                    invoice_date TEXT,
+                    po_number TEXT,
+                    currency TEXT DEFAULT 'USD',
+                    subtotal_amount REAL,
+                    tax_amount REAL,
+                    total_amount REAL,
+                    extraction_method TEXT DEFAULT 'digital_text',
+                    decision TEXT NOT NULL,
+                    decision_label TEXT NOT NULL,
+                    severity TEXT NOT NULL,
+                    executive_summary TEXT NOT NULL DEFAULT '',
+                    savings_protected REAL NOT NULL DEFAULT 0.0,
+                    processing_ms INTEGER NOT NULL DEFAULT 0,
+                    model_used TEXT NOT NULL DEFAULT '',
+                    reason_codes_json TEXT NOT NULL DEFAULT '[]',
+                    review_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED',
+                    reviewed_by TEXT,
+                    review_note TEXT,
+                    reviewed_at TEXT,
+                    result_json TEXT NOT NULL DEFAULT '{}'
+                );
+
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    config_json TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS users (
+                    username TEXT PRIMARY KEY,
+                    display_name TEXT NOT NULL,
+                    role TEXT NOT NULL CHECK (role IN ('clerk', 'reviewer')),
+                    password_hash TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
+
+        self._migrate()
+
+    # Columns added after v1 — an older ap_ledger.db is upgraded in place instead of crashing.
+    _MIGRATIONS = {
+        "vendors": {"bank_name": "TEXT NOT NULL DEFAULT ''", "bank_account": "TEXT NOT NULL DEFAULT ''"},
+        "invoice_runs": {
+            "reason_codes_json": "TEXT NOT NULL DEFAULT '[]'",
+            "review_status": "TEXT NOT NULL DEFAULT 'NOT_REQUIRED'",
+            "reviewed_by": "TEXT",
+            "review_note": "TEXT",
+            "reviewed_at": "TEXT",
+            "submitted_by": "TEXT",
+        },
+    }
+
