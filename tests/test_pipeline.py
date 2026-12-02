@@ -267,3 +267,48 @@ class TestRegressionFixes(unittest.TestCase):
                                          "sometimes there is no invoice number, no date, no clear total."), [])
 
 
+class TestDecisionPriority(unittest.TestCase):
+    def _decide(self, checks, dup=None, po_matched=True, method="digital_text", math_ok=True):
+        return decide(
+            _doc("", method), VendorMatchResult(matched=True, match_method="exact_name"),
+            MathVerification(passed=math_ok, status="PASS" if math_ok else "FAIL"),
+            dup or DuplicateCheckResult(is_duplicate=False),
+            POMatchResult(matched=po_matched, match_method="explicit_po_lookup" if po_matched else "unmatched"),
+            checks, {}, 100.0,
+        )
+
+    @staticmethod
+    def _c(rule_id, status):
+        return RuleCheck(rule_id=rule_id, rule_name=rule_id, category="guardrail", status=status, summary="")
+
+    def test_clean_is_auto_approve(self):
+        self.assertEqual(self._decide([])[0], "AUTO_APPROVE")
+
+    def test_injection_forces_hold_even_if_financials_perfect(self):
+        code, *_, reasons = self._decide([self._c("RULE-GRD-01", "FAIL")])
+        self.assertEqual(code, "HOLD_FOR_REVIEW")
+        self.assertIn("PROMPT_INJECTION", reasons)
+
+    def test_duplicate_beats_everything(self):
+        dup = DuplicateCheckResult(is_duplicate=True)
+        self.assertEqual(self._decide([self._c("RULE-GRD-01", "FAIL")], dup=dup, math_ok=False)[0], "REJECT_DUPLICATE")
+
+    def test_math_error_rejects(self):
+        self.assertEqual(self._decide([], math_ok=False)[0], "REJECT_INCOMPLETE")
+
+    def test_scan_gets_note(self):
+        code, *_, reasons = self._decide([], method="ocr_scanned")
+        self.assertEqual((code, reasons), ("APPROVE_WITH_NOTE", ["SCANNED_DOCUMENT"]))
+
+    def test_unmatched_po_holds(self):
+        self.assertEqual(self._decide([], po_matched=False)[0], "HOLD_FOR_REVIEW")
+
+    def test_fraud_signal_is_never_just_returned_to_vendor(self):
+        # bank change + math error used to be "Rejected — Return to Vendor" (email to the possible fraudster)
+        code, *_, reasons = self._decide([self._c("RULE-VND-02", "FAIL")], math_ok=False)
+        self.assertEqual(code, "HOLD_FOR_REVIEW")
+        self.assertEqual(reasons, ["BANK_DETAILS_CHANGED", "MATH_ERROR"])
+        code, *_, reasons = self._decide([self._c("RULE-GRD-01", "FAIL")], math_ok=False)
+        self.assertEqual((code, reasons[0]), ("HOLD_FOR_REVIEW", "PROMPT_INJECTION"))
+
+
