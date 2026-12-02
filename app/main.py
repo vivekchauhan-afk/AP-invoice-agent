@@ -340,3 +340,15 @@ def reset_demo():
     return {"status": "reset", "metrics": db.get_dashboard_metrics()}
 
 
+# ── evaluation (reviewer only) ────────────────────────────────────────────────────
+@app.get("/api/eval", dependencies=ADMIN_ONLY)
+def get_eval():
+    return {"state": eval_state(), "results": load_results()}
+
+
+@app.post("/api/eval/run", dependencies=ADMIN_ONLY)
+def run_eval():
+    started = start_background_eval()
+    return {"started": started, "state": eval_state()}
+
+
