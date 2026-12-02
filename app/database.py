@@ -369,3 +369,40 @@ class LedgerDB:
             self.record_po_draw(run["po_number"], float(run["total_amount"]))
         return self.get_run(run_id)
 
+    def get_dashboard_metrics(self, submitted_by: Optional[str] = None) -> dict[str, Any]:
+        runs = self.list_runs(include_seeded=False, submitted_by=submitted_by)
+        total = len(runs)
+        by_decision: dict[str, int] = {}
+        by_reason: dict[str, int] = {}
+        by_method: dict[str, int] = {}
+        for r in runs:
+            by_decision[r["decision"]] = by_decision.get(r["decision"], 0) + 1
+            by_method[r["extraction_method"] or "unknown"] = by_method.get(r["extraction_method"] or "unknown", 0) + 1
+            for code in r.get("reason_codes") or []:
+                by_reason[code] = by_reason.get(code, 0) + 1
+        approved = by_decision.get("AUTO_APPROVE", 0) + by_decision.get("APPROVE_WITH_NOTE", 0)
+        held = by_decision.get("HOLD_FOR_REVIEW", 0)
+        admin_approved = sum(1 for r in runs if r["review_status"] == "APPROVED")
+        admin_rejected = sum(1 for r in runs if r["review_status"] == "REJECTED")
+        # final outcome: rejected by the system OR by the admin after review
+        rejected = by_decision.get("REJECT_DUPLICATE", 0) + by_decision.get("REJECT_INCOMPLETE", 0) + admin_rejected
+        pending = sum(1 for r in runs if r["review_status"] == "PENDING")
+        # money stopped = held/rejected amounts, minus any held invoice the admin then approved (it was paid)
+        protected = sum(float(r.get("savings_protected") or 0) for r in runs if r["review_status"] != "APPROVED")
+        return {
+            "total_runs": total,
+            "approved_count": approved,
+            "auto_approved_count": by_decision.get("AUTO_APPROVE", 0),
+            "held_count": held,
+            "pending_review_count": pending,
+            "rejected_count": rejected,
+            "admin_approved_count": admin_approved,
+            "admin_rejected_count": admin_rejected,
+            "straight_through_rate": round(approved / total * 100, 1) if total else 0.0,
+            "savings_protected": round(protected, 2),
+            "total_value_processed": round(sum(float(r.get("total_amount") or 0) for r in runs), 2),
+            "avg_processing_ms": round(sum(int(r.get("processing_ms") or 0) for r in runs) / total) if total else 0,
+            "by_decision": by_decision,
+            "by_reason": dict(sorted(by_reason.items(), key=lambda kv: -kv[1])),
+            "by_method": by_method,
+        }
