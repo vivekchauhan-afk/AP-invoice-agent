@@ -375,3 +375,42 @@ def preview(filename: str):
     return FileResponse(_safe_file(settings.uploads_dir / "previews", filename, (".png",)), media_type="image/png")
 
 
+# ── processing (SSE, signed-in) ───────────────────────────────────────────────────
+@app.post("/api/process/sample")
+def process_sample(req: SampleRunRequest, user: CurrentUser = Depends(current_user)):
+    target = _safe_file(settings.samples_dir, req.filename, (".pdf",))
+    return StreamingResponse(
+        _detached(run_invoice_pipeline_stream(target, db, model_override=req.model, reasoning_override=req.reasoning_effort,
+                                              submitted_by=user.username)),
+        media_type="text/event-stream", headers=SSE_HEADERS,
+    )
+
+
+@app.post("/api/process/upload")
+async def process_upload(
+    file: UploadFile = File(...),
+    model: Optional[str] = Form(default=None),
+    reasoning_effort: Optional[str] = Form(default=None),
+    user: CurrentUser = Depends(current_user),
+):
+    if model is not None and model not in ALLOWED_MODELS:
+        raise HTTPException(400, f"Unsupported model. Choose one of: {', '.join(ALLOWED_MODELS)}.")
+    if reasoning_effort is not None and reasoning_effort not in ("low", "medium", "high"):
+        raise HTTPException(400, "reasoning_effort must be low, medium or high.")
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(400, "Only PDF files are accepted.")
+    raw = await file.read(MAX_FILE_BYTES + 1)
+    if len(raw) > MAX_FILE_BYTES:
+        raise HTTPException(413, f"File exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB.")
+    if not raw.startswith(b"%PDF"):
+        raise HTTPException(400, "Uploaded file is not a valid PDF document.")
+    safe_stem = "".join(c if c.isalnum() or c in "-_." else "_" for c in Path(file.filename).name)
+    dest = settings.uploads_dir / f"{uuid.uuid4().hex[:8]}_{safe_stem}"
+    dest.write_bytes(raw)
+    return StreamingResponse(
+        _detached(run_invoice_pipeline_stream(dest, db, model_override=model, reasoning_override=reasoning_effort,
+                                              submitted_by=user.username)),
+        media_type="text/event-stream", headers=SSE_HEADERS,
+    )
+
+
