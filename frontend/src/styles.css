@@ -277,3 +277,21 @@ details.disclosure > .body { padding: 12px; }
 .doc-pages { display: flex; flex-direction: column; gap: 10px; max-height: calc(100vh - 140px); overflow: auto; padding: 12px; }
 .doc-placeholder { aspect-ratio: 8.5 / 11; border-radius: 8px; background: repeating-linear-gradient(-45deg, var(--surface-2), var(--surface-2) 10px, var(--surface-3) 10px, var(--surface-3) 20px); display: grid; place-items: center; color: var(--faint); }
 
+/* ── Decision banner ─────────────────────────────────── */
+.decision {
+  border-radius: var(--radius); border: 1px solid var(--border); padding: 18px 20px; display: grid; gap: 12px;
+  grid-template-columns: auto 1fr auto; align-items: start; animation: fade-in .25s ease; background: var(--surface);
+}
+.decision.success { background: linear-gradient(180deg, var(--success-soft), var(--surface) 140%); border-color: var(--success-border); }
+.decision.warning { background: linear-gradient(180deg, var(--warning-soft), var(--surface) 140%); border-color: var(--warning-border); }
+.decision.danger { background: linear-gradient(180deg, var(--danger-soft), var(--surface) 140%); border-color: var(--danger-border); }
+.decision-icon { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: #fff; }
+.decision.success .decision-icon { background: var(--success); }
+.decision.warning .decision-icon { background: var(--warning); }
+.decision.danger .decision-icon { background: var(--danger); }
+.decision-label { font-size: 18px; font-weight: 700; }
+.decision-summary { color: var(--text-2); margin-top: 4px; max-width: 900px; }
+.decision-amount { text-align: right; }
+.decision-amount .big { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) { .decision { grid-template-columns: auto 1fr; } .decision-amount { grid-column: 1 / -1; text-align: left; } }
+
