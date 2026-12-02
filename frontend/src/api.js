@@ -54,3 +54,20 @@ export const api = {
   evalRun: () => json("/api/eval/run", { method: "POST" }),
 };
 
+/** Open a (signed-in) PDF in a new tab. Fetched with this page's session and shown as a blob, so it also works when
+ *  the app is embedded in another site's frame (a plain new-tab link wouldn't carry the embedded session). */
+export async function openPdf(url) {
+  const tab = window.open("", "_blank"); // open synchronously so popup blockers allow it
+  try {
+    const res = await fetch(url, { headers: PORTAL_HEADERS, credentials: "same-origin" });
+    if (!res.ok) throw new Error(`${res.status}`);
+    const blobUrl = URL.createObjectURL(await res.blob());
+    if (tab) tab.location.href = blobUrl;
+    else window.location.assign(blobUrl);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+  } catch {
+    if (tab) tab.close();
+    window.alert("Couldn't open the PDF. Please sign in again and retry.");
+  }
+}
+
