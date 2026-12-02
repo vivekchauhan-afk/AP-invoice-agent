@@ -153,3 +153,35 @@ class GuardrailReport(BaseModel):
     hidden_text_present: bool = False
 
 
+class VendorMatchResult(BaseModel):
+    matched: bool
+    vendor_id: Optional[str] = None
+    canonical_name: Optional[str] = None
+    approval_status: Literal["APPROVED", "PENDING_ONBOARDING", "SUSPENDED", "UNREGISTERED"] = "UNREGISTERED"
+    match_method: Literal["exact_name", "alias_match", "tax_id_match", "fuzzy_match", "none"] = "none"
+    confidence: float = 0.0
+    tax_id_verified: bool = False
+    payment_terms: Optional[str] = None
+    bank_check: Literal["match", "mismatch", "not_on_invoice", "no_master_record"] = "not_on_invoice"
+    notes: str = ""
+
+
+class POCandidate(BaseModel):
+    po_number: str
+    vendor_id: str
+    description: str
+    score: float
+    breakdown: dict[str, float] = Field(default_factory=dict)
+    reasons: list[str] = Field(default_factory=list)
+
+
+class POMatchResult(BaseModel):
+    matched: bool
+    po_number: Optional[str] = None
+    match_method: Literal["explicit_po_lookup", "implied_scored_match", "ambiguous", "unmatched"] = "unmatched"
+    confidence: float = 0.0
+    rationale: str = ""
+    po_data: Optional[dict[str, Any]] = None
+    candidates: list[POCandidate] = Field(default_factory=list)
+
+
