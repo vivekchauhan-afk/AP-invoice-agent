@@ -298,3 +298,28 @@ class GroqInvoiceLLM:
         )
         raise LLMOutputError(f"{stage}: output failed schema validation twice ({last_err[:200]})", trace)
 
+    # ── public API ───────────────────────────────────────────────────────────────────
+    def extract_invoice(
+        self, doc: DocumentIngestResult, model: str, reasoning_effort: str = "medium"
+    ) -> tuple[ExtractedInvoice, LLMCallTrace]:
+        tables = f"\n\nEXTRACTED TABLES:\n{_compact(doc.tables_text)}" if doc.tables_text else ""
+        user_prompt = (
+            f"Extraction method: {doc.extraction_method} (OCR confidence: "
+            f"{doc.ocr_confidence if doc.ocr_confidence is not None else 'n/a'})\n"
+            "<document>\n"
+            f"{_compact(doc.raw_text)}{tables}\n"
+            "</document>"
+        )
+        models = [model] + ([settings.groq_fallback_model] if settings.groq_fallback_model != model else [])
+        parsed, trace = self._call_validated(
+            stage="extraction",
+            models=models,
+            reasoning_effort=reasoning_effort,
+            system_prompt=EXTRACTION_SYSTEM,
+            user_prompt=user_prompt,
+            json_schema=INVOICE_EXTRACTION_SCHEMA,
+            contract=ExtractedInvoice,
+            max_completion_tokens=4096,
+        )
+        return ExtractedInvoice(**parsed), trace
+
