@@ -303,3 +303,10 @@ def unverified_numbers(generated_text: str, facts_text: str) -> list[str]:
 # ── PII masking for display/logs ──────────────────────────────────────────────────────
 
 
+def mask_account(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return value
+    digits = re.sub(r"\D", "", value)
+    if len(digits) < 6:
+        return value
+    return f"****{digits[-4:]}"
