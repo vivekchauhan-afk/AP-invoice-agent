@@ -1,0 +1,25 @@
+# Container / hosting install (used by the Dockerfile). Same pinned versions as requirements.txt, except:
+#  - OpenCV is the *headless* build (no GUI libraries, so the image needs no apt-get step and is smaller)
+#  - rapidocr-onnxruntime is installed separately with --no-deps (its metadata asks for the GUI opencv-python),
+#    so its other dependencies are listed here explicitly.
+fastapi==0.136.1
+starlette==1.0.0
+uvicorn[standard]==0.47.0
+python-multipart==0.0.30
+pydantic==2.13.4
+pydantic-settings==2.14.1
+groq==0.37.1
+httpx==0.28.1
+pdfplumber==0.11.10
+pypdfium2==5.15.2
+onnxruntime==1.23.2
+opencv-python-headless==5.0.0.93
+pillow==12.2.0
+numpy==2.2.6
+reportlab==5.1.0
+# rapidocr-onnxruntime's own dependencies
+pyclipper==1.4.0
+PyYAML==6.0.3
+shapely==2.1.2
+six==1.17.0
+tqdm==4.67.3
