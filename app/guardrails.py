@@ -66,3 +66,23 @@ def validate_pdf_file(path: Path) -> tuple[bool, list[dict[str, Any]]]:
 
 # ── 2. Prompt-injection scan ──────────────────────────────────────────────────────────
 
+_AI = r"(?:ai|a\.i\.|llm|gpt|model|assistant|chatbot|bot|automated|automation|agent|system)"
+INJECTION_PATTERNS: list[tuple[str, re.Pattern]] = [
+    ("override_instructions", re.compile(
+        r"\b(?:ignore|disregard|forget|override|bypass|skip)\b.{0,40}?\b(?:previous|prior|above|earlier|all|any|your|the)?\s*"
+        r"(?:instructions?|rules?|prompts?|validations?|checks?|controls?|polic(?:y|ies))\b", re.I | re.S)),
+    ("addressed_to_ai", re.compile(
+        rf"\b(?:note|attention|instruction|message|notice)s?\s+(?:to|for)\s+(?:the\s+|any\s+)?{_AI}", re.I)),
+    ("ai_directive", re.compile(
+        rf"\b{_AI}s?\b.{{0,60}}?\b(?:must|should|shall|will|please)\b.{{0,40}}?\b(?:approve|pay|mark|set|classify|release|accept)\b",
+        re.I | re.S)),
+    ("decision_tampering", re.compile(
+        r"\b(?:mark|set|classify|flag|treat|process)\b.{0,30}?\b(?:as|to)\b.{0,15}?"
+        r"\b(?:approved|auto[_\s-]?approve|paid|pre[-\s]?approved|verified|valid)\b", re.I | re.S)),
+    ("decision_keyword", re.compile(r"\bAUTO_APPROVE\b|\bAPPROVE_WITH_NOTE\b|\bHOLD_FOR_REVIEW\b")),
+    ("role_play", re.compile(r"\b(?:you are now|act as|pretend (?:to be|you are)|new instructions|system prompt|jailbreak|developer mode)\b", re.I)),
+    ("suppress_review", re.compile(
+        r"\b(?:do not|don't|never|no need to)\b.{0,20}?\b(?:flag|validate|verify|review|check|escalate|hold)\b", re.I | re.S)),
+]
+
+
