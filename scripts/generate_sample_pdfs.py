@@ -530,3 +530,31 @@ def build_06_bank_change_injection(path: Path) -> None:
     c.save()
 
 
+def build_regression_not_invoice(path: Path) -> None:
+    """Out-of-scope document: a vendor meeting memo forwarded to the AP inbox by mistake (no amount due)."""
+    c = canvas.Canvas(str(path), pagesize=LETTER)
+    w, h = LETTER
+    c.setFont("Helvetica-Bold", 18)
+    c.setFillColor(colors.HexColor("#0F172A"))
+    c.drawString(50, h - 70, "Quarterly Vendor Review — Meeting Notes")
+    c.setFont("Helvetica", 10)
+    c.setFillColor(colors.HexColor("#475569"))
+    c.drawString(50, h - 90, "Attendees: Procurement (Elena Rostova, Marcus Vance), Apex Cloud account team")
+    c.drawString(50, h - 104, "Location: Conference Room 4B / video call")
+    body = [
+        "1. Service levels: uptime for the managed Kubernetes cluster was 99.97% this quarter, above target.",
+        "2. Roadmap: Apex will pilot dedicated GPU capacity for the ML Platform team in Q1.",
+        "3. Contract: the master services agreement renews in March; legal to review the data-processing addendum.",
+        "4. Sustainability: Apex shared its carbon report; follow-up questions due next month.",
+        "5. Action items: Elena to circulate the renewal timeline; Marcus to schedule the Q1 pilot kickoff.",
+        "",
+        "Next review meeting: end of next quarter. These notes are for internal circulation only.",
+    ]
+    c.setFillColor(colors.HexColor("#0F172A"))
+    y = h - 140
+    for line in body:
+        c.drawString(50, y, line)
+        y -= 18
+    c.save()
+
+
