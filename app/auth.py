@@ -93,3 +93,50 @@ _secret_lock = threading.Lock()
 _secret_cache: Optional[bytes] = None
 
 
+def _secret() -> bytes:
+    """SESSION_SECRET from .env, else a random one generated once and kept in data/.session_secret."""
+    global _secret_cache
+    with _secret_lock:
+        if _secret_cache is None:
+            if settings.session_secret:
+                _secret_cache = settings.session_secret.encode("utf-8")
+            else:
+                path = settings.data_dir / ".session_secret"
+                if not path.exists():
+                    path.write_text(secrets.token_hex(32), encoding="utf-8")
+                _secret_cache = path.read_text(encoding="utf-8").strip().encode("utf-8")
+        return _secret_cache
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
+
+
+def _unb64(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def make_token(username: str, role: str, hours: Optional[int] = None, now: Optional[float] = None) -> str:
+    payload = {"u": username, "r": role, "exp": int((now or time.time()) + 3600 * (hours or settings.session_hours))}
+    body = _b64(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+    sig = _b64(hmac.new(_secret(), body.encode("ascii"), hashlib.sha256).digest())
+    return f"{body}.{sig}"
+
+
+def read_token(token: str, now: Optional[float] = None) -> Optional[dict[str, Any]]:
+    """Return the payload if the signature is valid and the token hasn't expired, else None."""
+    try:
+        body, sig = token.split(".", 1)
+        expected = _b64(hmac.new(_secret(), body.encode("ascii"), hashlib.sha256).digest())
+        if not hmac.compare_digest(sig, expected):
+            return None
+        payload = json.loads(_unb64(body))
+        if int(payload.get("exp", 0)) < (now or time.time()):
+            return None
+        return payload
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return None
+
+
+# ── login throttling ──────────────────────────────────────────────────────────────
+
