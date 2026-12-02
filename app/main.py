@@ -264,3 +264,25 @@ def health():
     }
 
 
+@app.get("/api/dashboard")
+def dashboard(user: CurrentUser = Depends(current_user)):
+    scope = _scope(user)
+    return {
+        "scope": "all" if scope is None else "mine",
+        "metrics": db.get_dashboard_metrics(submitted_by=scope),
+        # seeded sample history belongs to nobody, so clerks never see it
+        "runs": db.list_runs(include_seeded=user.is_reviewer, submitted_by=scope),
+        "samples": _manifest(),
+        "rules_config": db.get_rules_config().model_dump() if user.is_reviewer else None,
+    }
+
+
+@app.get("/api/ledger", dependencies=SIGNED_IN)
+def ledger():
+    vendors = db.list_vendors()
+    for v in vendors:  # only the last 4 digits of bank accounts ever leave the server
+        acct = v.get("bank_account") or ""
+        v["bank_account"] = f"****{acct[-4:]}" if acct else ""
+    return {"vendors": vendors, "purchase_orders": db.list_purchase_orders()}
+
+
