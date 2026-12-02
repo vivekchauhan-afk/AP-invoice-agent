@@ -179,3 +179,14 @@ def _date_variants(iso: str) -> list[str]:
     ]
 
 
+_STOP = {"inc", "llc", "ltd", "llp", "corp", "co", "company", "limited", "the", "and", "&"}
+
+
+def token_overlap(needle: str, haystack_lower: str) -> float:
+    toks = [t for t in re.findall(r"[a-z0-9]+", (needle or "").lower()) if t not in _STOP]
+    if not toks:
+        return 0.0
+    hay = set(re.findall(r"[a-z0-9]+", haystack_lower))
+    return sum(1 for t in toks if t in hay) / len(toks)
+
+
