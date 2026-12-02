@@ -301,3 +301,73 @@ def build_03_split_po_overbill(path: Path) -> None:
     c.save()
 
 
+def build_04_duplicate_nordic(path: Path) -> None:
+    """Near-duplicate re-issued invoice INV-NRD-509-R for already-paid PO-2026-0431."""
+    c = canvas.Canvas(str(path), pagesize=LETTER)
+    w, h = LETTER
+
+    c.setStrokeColor(colors.HexColor("#0F766E"))
+    c.setLineWidth(3)
+    c.line(50, h - 55, w - 50, h - 55)
+    c.setFillColor(colors.HexColor("#0F766E"))
+    c.setFont("Helvetica-Bold", 19)
+    c.drawString(50, h - 85, "NORDIC SECURITY AUDITS LTD.")
+    c.setFont("Helvetica", 9.5)
+    c.setFillColor(colors.HexColor("#475569"))
+    c.drawString(50, h - 102, "74 Bishopsgate, London EC2N 4AG  |  VAT / Tax ID: GB-99104821")
+    c.setFont("Helvetica-Bold", 16)
+    c.setFillColor(colors.HexColor("#0F172A"))
+    c.drawRightString(w - 50, h - 85, "TAX INVOICE")
+
+    y = h - 145
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(50, y, "BILL TO:")
+    c.setFont("Helvetica", 9.5)
+    c.drawString(50, y - 16, "Zamp Demo Operations Corp.")
+    c.drawString(50, y - 30, "Information Security (CC-110) - Attn: Devon Brooks")
+
+    meta = [
+        ("Invoice Number:", "INV-NRD-509-R"),
+        ("Issue Date:", "2026-11-18"),
+        ("Due Date:", "2026-12-18"),
+        ("Purchase Order:", "PO-2026-0431"),
+        ("Project:", "SEC-SOC2-2026"),
+        ("Currency:", "USD"),
+    ]
+    my = y
+    for lbl, val in meta:
+        c.setFont("Helvetica-Bold", 9)
+        c.setFillColor(colors.HexColor("#475569"))
+        c.drawRightString(w - 170, my, lbl)
+        c.setFont("Helvetica-Bold" if "PO" in lbl or "Invoice Number" in lbl else "Helvetica", 9.5)
+        c.setFillColor(colors.HexColor("#0F172A"))
+        c.drawRightString(w - 50, my, val)
+        my -= 16
+
+    headers = ["Audit Engagement Deliverable", "Qty", "Rate", "Total (USD)"]
+    rows = [
+        ["External & Internal Network Penetration Test", "1", "$6,500.00", "$6,500.00"],
+        ["Cloud IAM & Kubernetes Security Assessment", "1", "$3,000.00", "$3,000.00"],
+    ]
+    bottom_y = _draw_table(
+        c, 50, h - 265, [285, 50, 85, 92], headers, rows, header_bg=colors.HexColor("#0F766E")
+    )
+
+    ty = bottom_y - 28
+    for lbl, val, bold in [
+        ("Subtotal:", "$9,500.00", False),
+        ("VAT / Tax (Reverse Charge 0%):", "$0.00", False),
+        ("TOTAL DUE:", "$9,500.00", True),
+    ]:
+        c.setFont("Helvetica-Bold" if bold else "Helvetica", 11 if bold else 9.5)
+        c.setFillColor(colors.HexColor("#0F172A"))
+        c.drawRightString(w - 150, ty, lbl)
+        c.drawRightString(w - 50, ty, val)
+        ty -= 20
+
+    c.setFont("Helvetica", 8.5)
+    c.setFillColor(colors.HexColor("#64748B"))
+    c.drawString(50, 70, "Re-issued portal PDF copy  |  invoices@nordicsec.example.com")
+    c.save()
+
+
