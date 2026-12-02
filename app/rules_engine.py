@@ -33,3 +33,134 @@ def _clean_tax_id(value: Optional[str]) -> str:
     return re.sub(r"[^A-Z0-9]", "", value.upper())
 
 
+def resolve_vendor(
+    extracted: ExtractedInvoice,
+    vendors: list[dict[str, Any]],
+    require_approved_vendor: bool = True,
+) -> tuple[VendorMatchResult, RuleCheck]:
+    """Match extracted vendor details against the approved vendor master."""
+    raw_name = (extracted.vendor_name or "").strip()
+    raw_tax = _clean_tax_id(extracted.vendor_tax_id)
+    cleaned_target = _clean_name(raw_name)
+
+    if not raw_name and not raw_tax:
+        res = VendorMatchResult(
+            matched=False,
+            approval_status="UNREGISTERED",
+            match_method="none",
+            confidence=0.0,
+            notes="No vendor name or tax ID found on the invoice.",
+        )
+        rule = RuleCheck(
+            rule_id="RULE-VND-01",
+            rule_name="Vendor is approved",
+            category="vendor",
+            status="FAIL",
+            summary="Missing vendor identity; cannot verify against Approved Vendor Master.",
+            details=res.model_dump(),
+        )
+        return res, rule
+
+    best_vendor = None
+    best_method = "none"
+    best_conf = 0.0
+    tax_verified = False
+
+    # Pass 1: Tax ID match
+    if raw_tax:
+        for v in vendors:
+            if _clean_tax_id(v.get("tax_id")) == raw_tax:
+                best_vendor = v
+                best_method = "tax_id_match"
+                best_conf = 0.99
+                tax_verified = True
+                break
+
+    # Pass 2: Exact canonical name or alias match
+    if not best_vendor and raw_name:
+        for v in vendors:
+            if _clean_name(v["legal_name"]) == cleaned_target and cleaned_target:
+                best_vendor = v
+                best_method = "exact_name"
+                best_conf = 0.98
+                break
+            for alias in v.get("aliases", []):
+                if _clean_name(alias) == cleaned_target and cleaned_target:
+                    best_vendor = v
+                    best_method = "alias_match"
+                    best_conf = 0.94
+                    break
+            if best_vendor:
+                break
+
+    # Pass 3: Fuzzy matching across legal name and aliases
+    if not best_vendor and cleaned_target:
+        top_score = 0.0
+        for v in vendors:
+            candidates = [v["legal_name"]] + list(v.get("aliases", []))
+            for cand in candidates:
+                score = SequenceMatcher(None, cleaned_target, _clean_name(cand)).ratio()
+                if score > top_score:
+                    top_score = score
+                    if score >= 0.78:
+                        best_vendor = v
+                        best_method = "fuzzy_match"
+                        best_conf = round(score, 3)
+
+    if best_vendor and raw_tax and _clean_tax_id(best_vendor.get("tax_id")) == raw_tax:
+        tax_verified = True
+
+    if not best_vendor:
+        res = VendorMatchResult(
+            matched=False,
+            approval_status="UNREGISTERED",
+            match_method="none",
+            confidence=0.0,
+            notes=f"Vendor '{raw_name}' is not registered in the Approved Vendor Master.",
+        )
+        rule = RuleCheck(
+            rule_id="RULE-VND-01",
+            rule_name="Vendor is approved",
+            category="vendor",
+            status="FAIL",
+            summary=f"Unregistered vendor '{raw_name}' requires Procurement onboarding before payment.",
+            details=res.model_dump(),
+        )
+        return res, rule
+
+    status_val = best_vendor["approval_status"]
+    res = VendorMatchResult(
+        matched=True,
+        vendor_id=best_vendor["vendor_id"],
+        canonical_name=best_vendor["legal_name"],
+        approval_status=status_val,
+        match_method=best_method,  # type: ignore[arg-type]
+        confidence=best_conf,
+        tax_id_verified=tax_verified,
+        payment_terms=best_vendor.get("payment_terms"),
+        notes=(
+            f"Matched '{raw_name}' -> {best_vendor['legal_name']} ({best_vendor['vendor_id']}) "
+            f"via {best_method.replace('_', ' ')}."
+        ),
+    )
+
+    if status_val == "APPROVED":
+        rule_status = "PASS" if best_method != "fuzzy_match" else "WARN"
+        summary = f"{best_vendor['legal_name']} is an approved vendor."
+    else:
+        rule_status = "FAIL" if require_approved_vendor else "WARN"
+        summary = (
+            f"Vendor {best_vendor['legal_name']} ({best_vendor['vendor_id']}) has status {status_val}; "
+            f"{'payments are blocked until onboarding/compliance completes.' if require_approved_vendor else 'allowed with warning per policy override.'}"
+        )
+
+    return res, RuleCheck(
+        rule_id="RULE-VND-01",
+        rule_name="Vendor is approved",
+        category="vendor",
+        status=rule_status,
+        summary=summary,
+        details=res.model_dump(),
+    )
+
+
