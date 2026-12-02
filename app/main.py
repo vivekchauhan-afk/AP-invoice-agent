@@ -327,3 +327,16 @@ def put_rules(payload: BusinessRulesConfig):
     return db.save_rules_config(payload).model_dump()
 
 
+@app.post("/api/demo/reset", dependencies=ADMIN_ONLY)
+def reset_demo():
+    seed_database(db, reset=True)
+    for item in settings.uploads_dir.iterdir():
+        if item.name == ".gitkeep":
+            continue
+        if item.is_file():
+            item.unlink(missing_ok=True)
+        elif item.is_dir():
+            shutil.rmtree(item, ignore_errors=True)
+    return {"status": "reset", "metrics": db.get_dashboard_metrics()}
+
+
