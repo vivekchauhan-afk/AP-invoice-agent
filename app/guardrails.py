@@ -139,3 +139,29 @@ def invoice_signals(text: str) -> list[str]:
 # ── 3. Field grounding (anti-hallucination) ──────────────────────────────────────────
 
 
+def digits_blob(text: str) -> str:
+    """Remove thousands separators inside numbers: '$16,112.25' -> '$16112.25', '2,67,021' -> '267021'.
+    Spaces are NOT removed — on invoices they separate columns (qty / unit price)."""
+    return re.sub(r"(?<=\d)[,'’](?=\d)", "", text or "")
+
+
+def alnum_upper(text: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", (text or "").upper())
+
+
+def _number_variants(value: float) -> list[str]:
+    v = round(float(value), 2)
+    variants = [f"{v:.2f}"]
+    if v == int(v):
+        variants.append(str(int(v)))
+    return variants
+
+
+def _find_number(value: float, blob: str) -> Optional[re.Match]:
+    for var in _number_variants(value):
+        m = re.search(rf"(?<![\d.]){re.escape(var)}(?![\d])", blob)
+        if m:
+            return m
+    return None
+
+
