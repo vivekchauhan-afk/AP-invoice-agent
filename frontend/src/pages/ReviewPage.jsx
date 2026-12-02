@@ -74,3 +74,54 @@ function ReviewCard({ run, labels, onDone, onOpenRun, notify, user }) {
   );
 }
 
+export default function ReviewPage({ labels, onChanged, onOpenRun, notify, user }) {
+  const [data, setData] = useState(null);
+  const load = () => api.reviewQueue().then(setData).catch((e) => notify(e.message));
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div className="stack" style={{ gap: 20 }}>
+      <div className="page-head">
+        <div>
+          <h1>Review queue</h1>
+          <p>Only invoices that need a person end up here — with the problem, the evidence and a suggested email ready. Approving one pays it and updates the purchase order.</p>
+        </div>
+        <div className="card card-pad small" style={{ minWidth: 220 }}>
+          <div className="muted">Reviewing as</div>
+          <div style={{ fontWeight: 600 }}>{user.display_name}</div>
+          <div className="muted">Your name is recorded on every decision.</div>
+        </div>
+      </div>
+      {!data ? <Empty title="Loading…" /> : data.pending.length === 0 ? (
+        <div className="card"><Empty icon={ClipboardCheck} title="Nothing waiting">Invoices that need a person will appear here.</Empty></div>
+      ) : (
+        data.pending.map((r) => (
+          <ReviewCard key={r.run_id} run={r} labels={labels} notify={notify} user={user} onOpenRun={onOpenRun} onDone={() => { load(); onChanged(); }} />
+        ))
+      )}
+      {data?.resolved?.length > 0 && (
+        <Card title="Already reviewed" pad={false}>
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Invoice</th><th>Submitted by</th><th>Vendor</th><th className="num">Amount</th><th>System decision</th><th>Reviewer</th><th>Note</th><th>When</th></tr></thead>
+              <tbody>
+                {data.resolved.map((r) => (
+                  <tr key={r.run_id} className="clickable" onClick={() => onOpenRun(r.run_id)}>
+                    <td className="mono small">{r.invoice_number || "—"}</td>
+                    <td className="small">{r.submitted_by || "—"}</td>
+                    <td className="small">{r.vendor_name_extracted}</td>
+                    <td className="num">{money(r.total_amount, r.currency)}</td>
+                    <td><DecisionChip code={r.decision} /></td>
+                    <td><Chip tone={r.review_status === "APPROVED" ? "success" : "danger"}>{r.review_status.toLowerCase()}</Chip> <span className="small muted">{r.reviewed_by}</span></td>
+                    <td className="small">{r.review_note || <span className="faint">—</span>}</td>
+                    <td className="small nowrap">{when(r.reviewed_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}
