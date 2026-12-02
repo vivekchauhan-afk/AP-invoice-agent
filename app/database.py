@@ -306,3 +306,21 @@ class LedgerDB:
             item["result"] = json.loads(item.pop("result_json", "{}"))
             return item
 
+    def find_active_invoices_for_duplicate_check(self) -> list[dict[str, Any]]:
+        """Return prior approved/held/existing invoices eligible for duplicate detection."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT run_id, created_at, filename, file_sha256, vendor_id, vendor_name_extracted,
+                       invoice_number, invoice_number_norm, invoice_date, po_number,
+                       total_amount, decision, decision_label
+                FROM invoice_runs
+                WHERE decision IN ('AUTO_APPROVE', 'APPROVE_WITH_NOTE', 'HOLD_FOR_REVIEW')
+                  AND COALESCE(review_status, '') <> 'REJECTED'
+                  -- an invoice the admin rejected was never accepted, so the vendor's corrected re-send of the
+                  -- same invoice number must not be blocked as a "duplicate" of it
+                ORDER BY created_at DESC
+                """
+            ).fetchall()
+            return [dict(r) for r in rows]
+
