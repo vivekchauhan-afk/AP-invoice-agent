@@ -27,3 +27,34 @@ const errText = (err) => {
   return detail;
 };
 
+function Brand() {
+  return (
+    <div className="brand" style={{ padding: 0, marginBottom: 18 }}>
+      <div className="brand-mark"><Zap size={18} /></div>
+      <div><div className="brand-name">AP Invoice Agent</div><div className="brand-sub">PDF → reasoned decision</div></div>
+    </div>
+  );
+}
+
+/** http://127.0.0.1:8000/ : pick a portal. */
+export function PortalChooser() {
+  return (
+    <div className="login-wrap">
+      <div className="login-card card">
+        <Brand />
+        <h1 style={{ fontSize: 20 }}>Choose your portal</h1>
+        <p className="muted small" style={{ margin: "4px 0 18px" }}>Each portal has its own login, so you can keep one tab of each open.</p>
+        <div className="stack" style={{ gap: 10 }}>
+          {Object.entries(PORTALS).map(([key, p]) => (
+            <a key={key} href={`/${key}`} className={`portal-link ${key}`}>
+              <p.icon size={20} />
+              <span style={{ flex: 1 }}><b>{p.title}</b><br /><span className="muted small">{p.blurb}</span><br /><span className="mono small faint">/{key}</span></span>
+              <ArrowRight size={16} />
+            </a>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
