@@ -549,3 +549,30 @@ def check_duplicates(
     return clean, _dup_rule(clean, "PASS")
 
 
+def evaluate_po_and_tolerance(
+    extracted: ExtractedInvoice,
+    vendor_match: VendorMatchResult,
+    po_match: POMatchResult,
+    rules_cfg: BusinessRulesConfig,
+) -> tuple[list[RuleCheck], dict[str, Any]]:
+    """PO ownership/currency, balance & tolerance — then the authority cap, which applies on EVERY path
+    (bug fix: exact-match and split-PO paths used to return before the cap was checked)."""
+    checks, fin_summary = _evaluate_po(extracted, vendor_match, po_match, rules_cfg)
+    inv_total = round(float(extracted.total_amount or 0), 2)
+    if inv_total > rules_cfg.auto_approve_max_amount:
+        checks.append(
+            RuleCheck(
+                rule_id="RULE-AUTH-01",
+                rule_name="Within auto-approval limit",
+                category="tolerance",
+                status="FAIL",
+                summary=(
+                    f"Invoice ${inv_total:,.2f} is above the ${rules_cfg.auto_approve_max_amount:,.2f} "
+                    "auto-approval limit; a controller must sign off."
+                ),
+                details={"amount": inv_total, "limit": rules_cfg.auto_approve_max_amount},
+            )
+        )
+    return checks, fin_summary
+
+
