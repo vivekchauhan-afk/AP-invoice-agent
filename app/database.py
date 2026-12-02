@@ -134,3 +134,33 @@ class LedgerDB:
         },
     }
 
+    # ── users ─────────────────────────────────────────────────────────────────────
+    def get_user(self, username: str) -> Optional[dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM users WHERE username = ?", (username.strip().lower(),)).fetchone()
+            return dict(row) if row else None
+
+    def upsert_user(self, username: str, display_name: str, role: str, password_hash: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO users (username, display_name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(username) DO UPDATE SET display_name = excluded.display_name, role = excluded.role, "
+                "password_hash = excluded.password_hash",
+                (username.strip().lower(), display_name, role, password_hash, utc_now_iso()),
+            )
+
+    def create_user(self, username: str, display_name: str, role: str, password_hash: str) -> bool:
+        """Insert a new account. Returns False if the username is already taken (never overwrites)."""
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO users (username, display_name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+                (username.strip().lower(), display_name, role, password_hash, utc_now_iso()),
+            )
+            return cur.rowcount == 1
+
+    def delete_reviewers_except(self, username: str) -> int:
+        """Enforce the single-admin rule: drop any other admin (reviewer) account. Their past review records stay."""
+        with self.connect() as conn:
+            return conn.execute("DELETE FROM users WHERE role = 'reviewer' AND username <> ?",
+                                (username.strip().lower(),)).rowcount
+
