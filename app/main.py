@@ -133,3 +133,45 @@ class SignupRequest(BaseModel):
     password: str = Field(min_length=8, max_length=256)
 
 
+def _user_out(u: CurrentUser) -> dict:
+    return {"username": u.username, "display_name": u.display_name, "role": u.role, "role_label": ROLE_LABELS[u.role]}
+
+
+def _detached(stream: Iterator[str]) -> Iterator[str]:
+    """Run the pipeline in its own thread and relay its events. If the browser disconnects (refresh, closed tab)
+    the run still finishes and is saved — before, closing the tab mid-run silently lost the invoice."""
+    q: "queue.Queue[object]" = queue.Queue()
+    done = object()
+
+    def worker() -> None:
+        try:
+            for item in stream:
+                q.put(item)
+        except Exception as exc:  # noqa: BLE001
+            payload = json.dumps({"error": f"{type(exc).__name__}: {exc}"})
+            q.put(f"event: pipeline_error\ndata: {payload}\n\n")
+        finally:
+            q.put(done)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def relay() -> Iterator[str]:
+        while True:
+            item = q.get()
+            if item is done:
+                return
+            yield item  # type: ignore[misc]
+
+    return relay()
+
+
+def _manifest() -> list[dict]:
+    path = settings.samples_dir / "manifest.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+def _scope(user: CurrentUser) -> Optional[str]:
+    """Reviewers see every invoice; clerks see only the ones they submitted."""
+    return None if user.is_reviewer else user.username
+
+
