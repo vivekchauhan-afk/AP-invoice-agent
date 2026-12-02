@@ -172,3 +172,27 @@ class LedgerDB:
                     if col not in existing:
                         conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
 
+    def get_rules_config(self) -> BusinessRulesConfig:
+        with self.connect() as conn:
+            row = conn.execute("SELECT config_json FROM app_settings WHERE id = 1").fetchone()
+            if row:
+                data = json.loads(row["config_json"])
+                return BusinessRulesConfig(**data)
+            default_cfg = BusinessRulesConfig(
+                groq_model=settings.groq_model,
+                groq_reasoning_effort=settings.groq_reasoning_effort,
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (id, config_json) VALUES (1, ?)",
+                (default_cfg.model_dump_json(),),
+            )
+            return default_cfg
+
+    def save_rules_config(self, cfg: BusinessRulesConfig) -> BusinessRulesConfig:
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (id, config_json) VALUES (1, ?)",
+                (cfg.model_dump_json(),),
+            )
+        return cfg
+
