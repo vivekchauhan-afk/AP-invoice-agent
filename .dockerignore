@@ -1,0 +1,18 @@
+# Secrets & local state — never baked into the image (set secrets in the hosting dashboard instead)
+.env
+data/*.db
+data/*.db-journal
+data/.session_secret
+uploads/*
+!uploads/.gitkeep
+
+# Private / not needed at runtime
+docs/
+.git/
+.vscode/
+static/
+frontend/node_modules/
+frontend/src/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
