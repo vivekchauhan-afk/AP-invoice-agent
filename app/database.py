@@ -249,3 +249,25 @@ class LedgerDB:
             item["allow_split_billing"] = bool(item["allow_split_billing"])
             return item
 
+    def record_po_draw(self, po_number: str, amount: float) -> None:
+        """Increment invoiced_to_date and update PO status after an approved invoice."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT total_amount, invoiced_to_date FROM purchase_orders WHERE po_number = ?",
+                (po_number,),
+            ).fetchone()
+            if not row:
+                return
+            new_invoiced = round(float(row["invoiced_to_date"]) + float(amount), 2)
+            total = float(row["total_amount"])
+            if new_invoiced >= total * 0.99:
+                new_status = "CLOSED"
+            elif new_invoiced > 0:
+                new_status = "PARTIALLY_INVOICED"
+            else:
+                new_status = "OPEN"
+            conn.execute(
+                "UPDATE purchase_orders SET invoiced_to_date = ?, status = ? WHERE po_number = ?",
+                (new_invoiced, new_status, po_number),
+            )
+
