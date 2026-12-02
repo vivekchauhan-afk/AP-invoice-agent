@@ -64,3 +64,79 @@ class TestPasswordsAndTokens(unittest.TestCase):
         self.assertIsNone(auth.read_token(expired))
 
 
+class TestAccessControl(unittest.TestCase):
+    def test_anonymous_is_blocked(self):
+        c = _client()
+        self.assertEqual(c.get("/api/health").status_code, 200)       # public
+        self.assertEqual(c.get("/api/auth/config").status_code, 200)  # public
+        for path in ["/api/dashboard", "/api/ledger", "/api/auth/me", "/api/review-queue", "/api/eval"]:
+            self.assertEqual(c.get(path).status_code, 401, path)
+        r = c.post("/api/process/sample", json={"filename": "01_happy_path_apex_cloud.pdf"})
+        self.assertEqual(r.status_code, 401)
+
+    def test_wrong_password_and_lockout(self):
+        c = _client()
+        for _ in range(auth.MAX_FAILURES):
+            self.assertEqual(c.post("/api/auth/login", json={"username": "lockme", "password": "x"}).status_code, 401)
+        self.assertEqual(c.post("/api/auth/login", json={"username": "lockme", "password": "x"}).status_code, 429)
+
+    def test_config_never_returns_passwords(self):
+        body = _client().get("/api/auth/config").text
+        self.assertNotIn(CLERK[1], body)
+        self.assertNotIn(REVIEWER[1], body)
+
+    def test_clerk_permissions(self):
+        c = _client(CLERK)
+        self.assertEqual(c.get("/api/auth/me").json()["role"], "clerk")
+        dash = c.get("/api/dashboard").json()
+        self.assertEqual(dash["scope"], "mine")
+        self.assertIsNone(dash["rules_config"])
+        self.assertTrue(all(r.get("submitted_by") == "clerk" for r in dash["runs"]))
+        self.assertEqual(c.get("/api/ledger").status_code, 200)
+        # reviewer-only endpoints
+        self.assertEqual(c.get("/api/review-queue").status_code, 403)
+        self.assertEqual(c.get("/api/settings/rules").status_code, 403)
+        self.assertEqual(c.put("/api/settings/rules", json={}).status_code, 403)
+        self.assertEqual(c.post("/api/demo/reset").status_code, 403)
+        self.assertEqual(c.post("/api/eval/run").status_code, 403)
+        _held_run("RUN-CLERK-1", "clerk")
+        self.assertEqual(c.post("/api/runs/RUN-CLERK-1/review", json={"action": "approve"}).status_code, 403)
+
+    def test_clerk_cannot_see_other_peoples_runs(self):
+        _held_run("RUN-OTHER-1", "someone_else")
+        _held_run("RUN-MINE-1", "clerk")
+        c = _client(CLERK)
+        self.assertEqual(c.get("/api/runs/RUN-OTHER-1").status_code, 404)
+        self.assertEqual(c.get("/api/runs/RUN-MINE-1").status_code, 200)
+        ids = [r["run_id"] for r in c.get("/api/dashboard").json()["runs"]]
+        self.assertIn("RUN-MINE-1", ids)
+        self.assertNotIn("RUN-OTHER-1", ids)
+
+    def test_admin_has_final_say(self):
+        c = _client(REVIEWER)
+        self.assertEqual(c.get("/api/dashboard").json()["scope"], "all")
+        self.assertEqual(c.get("/api/review-queue").status_code, 200)
+        self.assertEqual(c.get("/api/settings/rules").status_code, 200)
+        # approves a user's held invoice; the audit trail records the admin
+        _held_run("RUN-CLERK-2", "clerk")
+        r = c.post("/api/runs/RUN-CLERK-2/review", json={"action": "approve", "note": "checked with vendor"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual((r.json()["review_status"], r.json()["reviewed_by"]), ("APPROVED", "AP Admin"))
+        self.assertEqual(c.post("/api/runs/RUN-CLERK-2/review", json={"action": "reject"}).status_code, 409)  # final
+        # rejects one, and can decide on invoices the admin submitted too (there's no other admin to hand it to)
+        _held_run("RUN-CLERK-3", "clerk")
+        self.assertEqual(c.post("/api/runs/RUN-CLERK-3/review", json={"action": "reject", "note": "no"}).json()["review_status"], "REJECTED")
+        _held_run("RUN-ADMIN-OWN", "admin")
+        self.assertEqual(c.post("/api/runs/RUN-ADMIN-OWN/review", json={"action": "approve"}).status_code, 200)
+        # the user sees the admin's decision on their dashboard
+        u = _client(CLERK)
+        row = next(x for x in u.get("/api/dashboard").json()["runs"] if x["run_id"] == "RUN-CLERK-3")
+        self.assertEqual((row["review_status"], row["reviewed_by"], row["review_note"]), ("REJECTED", "AP Admin", "no"))
+
+    def test_logout(self):
+        c = _client(CLERK)
+        self.assertEqual(c.get("/api/auth/me").status_code, 200)
+        c.post("/api/auth/logout")
+        self.assertEqual(c.get("/api/auth/me").status_code, 401)
+
+
