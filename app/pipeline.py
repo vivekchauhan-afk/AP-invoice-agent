@@ -105,3 +105,37 @@ def _clean_llm_text(value: Any) -> Any:
     return value
 
 
+def explanation_prose(expl: dict[str, Any]) -> str:
+    """Everything the explanation model wrote, as plain text for the number fact-check.
+    ensure_ascii=False matters: with the default, json.dumps turns '‑302' into the literal text '\\u2011302', and the
+    checker then 'finds' a made-up number 2011302 and wrongly discards a correct explanation."""
+    return " ".join([expl.get("executive_summary") or "", *(expl.get("reasoning_bullets") or []),
+                     expl.get("recommended_next_action") or "",
+                     json.dumps(expl.get("communication_draft") or {}, ensure_ascii=False)])
+
+
+def _sse(event_type: str, data: dict[str, Any]) -> str:
+    return f"event: {event_type}\ndata: {json.dumps(data, default=str)}\n\n"
+
+
+def _stage(key: str, status: str, summary: str, duration_ms: Optional[int] = None,
+           payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    return PipelineStageEvent(
+        stage_index=STAGE_INDEX[key],
+        stage_key=key,
+        stage_title=dict(STAGES)[key],
+        status=status,  # type: ignore[arg-type]
+        duration_ms=duration_ms,
+        summary=summary,
+        payload=payload,
+    ).model_dump()
+
+
+def _status_of(checks: list[RuleCheck]) -> str:
+    if any(c.status == "FAIL" for c in checks):
+        return "failed"
+    if any(c.status == "WARN" for c in checks):
+        return "warning"
+    return "passed"
+
+
