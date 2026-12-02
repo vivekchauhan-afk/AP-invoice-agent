@@ -76,3 +76,32 @@ STAGE_INDEX = {k: i for i, (k, _) in enumerate(STAGES, 1)}
 
 AP_LEAD_EMAIL = "ap-lead@company.example.com"
 
+FIELD_LABELS = {
+    "vendor_name": "vendor name", "invoice_number": "invoice number", "po_number_explicit": "PO number",
+    "vendor_tax_id": "tax ID", "remit_bank_account": "bank account", "invoice_date": "invoice date",
+    "total_amount": "total", "subtotal": "subtotal", "tax_amount": "tax", "shipping_or_fees": "fees",
+}
+
+
+def _field_label(field: str) -> str:
+    if field.startswith("line_"):
+        num, _, attr = field.partition(".")
+        return f"line {num.split('_')[1]} {attr.replace('_', ' ')}"
+    return FIELD_LABELS.get(field, field.replace("_", " "))
+
+
+_UNICODE_DASHES = str.maketrans({"‐": "-", "‑": "-", "‒": "-", "–": "-", "−": "-", " ": " "})
+
+
+def _clean_llm_text(value: Any) -> Any:
+    """Models often write IDs with typographic hyphens (INV‑VPM‑302 uses U+2011). Normalise them to plain ASCII so an
+    emailed invoice number still matches the ERP when someone searches for it."""
+    if isinstance(value, str):
+        return value.translate(_UNICODE_DASHES)
+    if isinstance(value, list):
+        return [_clean_llm_text(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _clean_llm_text(v) for k, v in value.items()}
+    return value
+
+
