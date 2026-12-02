@@ -105,3 +105,62 @@ def _group_ocr_lines(ocr_result: list) -> tuple[str, Optional[float]]:
     return "\n".join(lines), avg_conf
 
 
+def _luminance(color) -> Optional[float]:
+    """pdfplumber colors are tuples: (gray,), (r,g,b) or (c,m,y,k). Return 0 (black) .. 1 (white)."""
+    if color is None:
+        return 0.0  # default fill is black
+    if isinstance(color, (int, float)):
+        return float(color)
+    try:
+        vals = [float(v) for v in color]
+    except (TypeError, ValueError):
+        return None
+    if len(vals) == 1:
+        return vals[0]
+    if len(vals) == 3:
+        r, g, b = vals
+        return 0.299 * r + 0.587 * g + 0.114 * b
+    if len(vals) == 4:
+        c, m, y, k = vals
+        return (1 - k) * (1 - (0.299 * c + 0.587 * m + 0.114 * y))
+    return None
+
+
+def _find_hidden_text(p_page) -> str:
+    """Return text a human reader would not see: microscopic font, or near-white glyphs that are
+    NOT sitting on a dark filled shape (white-on-dark-banner headings are legitimate)."""
+    dark_rects = []
+    for r in p_page.rects or []:
+        if r.get("fill"):
+            lum = _luminance(r.get("non_stroking_color"))
+            if lum is not None and lum < 0.6:
+                dark_rects.append((r["x0"], r["top"], r["x1"], r["bottom"]))
+
+    hidden_chars = []
+    for ch in p_page.chars or []:
+        size = float(ch.get("size") or 0)
+        lum = _luminance(ch.get("non_stroking_color"))
+        is_tiny = 0 < size < 4.0
+        is_white = lum is not None and lum > 0.9
+        if is_white:
+            cx = (ch["x0"] + ch["x1"]) / 2
+            cy = (ch["top"] + ch["bottom"]) / 2
+            on_dark = any(x0 <= cx <= x1 and t <= cy <= b for (x0, t, x1, b) in dark_rects)
+            is_white = not on_dark
+        if is_tiny or is_white:
+            hidden_chars.append(ch)
+
+    if not hidden_chars:
+        return ""
+    hidden_chars.sort(key=lambda c: (round(c["top"]), c["x0"]))
+    out, last_top, last_x1 = [], None, None
+    for ch in hidden_chars:
+        if last_top is not None and abs(ch["top"] - last_top) > 2:
+            out.append("\n")
+        elif last_x1 is not None and ch["x0"] - last_x1 > ch.get("size", 4) * 0.25:
+            out.append(" ")
+        out.append(ch["text"])
+        last_top, last_x1 = ch["top"], ch["x1"]
+    return "".join(out).strip()
+
+
