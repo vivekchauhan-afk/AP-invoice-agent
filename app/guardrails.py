@@ -86,3 +86,36 @@ INJECTION_PATTERNS: list[tuple[str, re.Pattern]] = [
 ]
 
 
+def _snippet(text: str, start: int, end: int, pad: int = 50) -> str:
+    s = max(0, start - pad)
+    e = min(len(text), end + pad)
+    if s > 0:  # don't start mid-word
+        sp = text.find(" ", s, start)
+        s = sp + 1 if sp != -1 else s
+    if e < len(text):
+        sp = text.rfind(" ", end, e)
+        e = sp if sp != -1 else e
+    return ("…" if s > 0 else "") + re.sub(r"\s+", " ", text[s:e]).strip() + ("…" if e < len(text) else "")
+
+
+def scan_for_injection(raw_text: str, hidden_text: str = "") -> list[InjectionFinding]:
+    findings: list[InjectionFinding] = []
+    seen: set[str] = set()
+    # Hidden text first, so a finding that lives in invisible text is attributed to that layer
+    for source, text in (("hidden_text", hidden_text), ("regex", raw_text)):
+        if not text:
+            continue
+        for name, pat in INJECTION_PATTERNS:
+            for m in pat.finditer(text):
+                snip = _snippet(text, m.start(), m.end())
+                key = f"{name}:{re.sub(r'[^a-z]', '', m.group(0).lower())[:40]}"
+                if key in seen:
+                    continue
+                seen.add(key)
+                findings.append(InjectionFinding(layer=source, snippet=snip, rule=name))  # type: ignore[arg-type]
+                break  # one finding per rule per source is enough evidence
+    return findings
+
+
+# ── 2b. Is this document even an invoice? (out-of-scope guardrail) ───────────────────
+
