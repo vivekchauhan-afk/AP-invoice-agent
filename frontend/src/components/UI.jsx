@@ -65,3 +65,26 @@ export function CheckList({ checks = [] }) {
   );
 }
 
+export function KV({ items }) {
+  return (
+    <dl className="kv">
+      {items
+        .filter(Boolean)
+        .map(([k, v]) => [
+          <dt key={`k-${k}`}>{k}</dt>,
+          <dd key={`v-${k}`}>{v === null || v === undefined || v === "" ? <span className="faint">—</span> : v}</dd>,
+        ])}
+    </dl>
+  );
+}
+
+export function ScoreBar({ value, width = 90 }) {
+  const v = Math.max(0, Math.min(1, Number(value) || 0));
+  const tone = v >= 0.7 ? "good" : v >= 0.45 ? "mid" : "bad";
+  return (
+    <div className={`score-bar ${tone}`} style={{ width }} role="img" aria-label={`score ${v.toFixed(2)}`}>
+      <div style={{ width: `${v * 100}%` }} />
+    </div>
+  );
+}
+
