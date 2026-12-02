@@ -140,3 +140,116 @@ class TestAccessControl(unittest.TestCase):
         self.assertEqual(c.get("/api/auth/me").status_code, 401)
 
 
+USER_H = {"X-Portal": "user"}
+ADMIN_H = {"X-Portal": "admin"}
+
+
+class TestPortalsAndSignup(unittest.TestCase):
+    def test_user_signup_creates_a_clerk_and_signs_in(self):
+        c = _client()
+        body = {"side": "user", "username": "newclerk1", "display_name": "New Clerk", "password": "password123"}
+        r = c.post("/api/auth/signup", json=body)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["role"], "clerk")
+        self.assertEqual(c.get("/api/auth/me", headers=USER_H).json()["username"], "newclerk1")
+        self.assertEqual(c.get("/api/review-queue", headers=USER_H).status_code, 403)  # still just a user
+        self.assertEqual(_client().post("/api/auth/signup", json=body).status_code, 409)  # username taken
+        # an existing account can never be overwritten by signing up with its name
+        self.assertEqual(_client().post("/api/auth/signup", json={**body, "username": "admin"}).status_code, 409)
+
+    def test_signup_validation(self):
+        c = _client()
+        base = {"side": "user", "username": "okname", "display_name": "Ok Name", "password": "password123"}
+        self.assertEqual(c.post("/api/auth/signup", json={**base, "password": "short"}).status_code, 422)
+        self.assertEqual(c.post("/api/auth/signup", json={**base, "username": "bad name!"}).status_code, 422)
+
+    def test_no_admin_signup_and_only_one_admin(self):
+        base = {"side": "admin", "username": "newadmin1", "display_name": "New Admin", "password": "password123"}
+        self.assertEqual(_client().post("/api/auth/signup", json=base).status_code, 403)
+        self.assertIsNone(db.get_user("newadmin1"))
+        # an extra admin slipped into the DB is removed on startup, and can't use the admin portal even before that
+        rogue = _client()  # (starting the app already runs the cleanup, so add the rogue admin afterwards)
+        db.upsert_user("rogue", "Rogue", "reviewer", auth.hash_password("password123"))
+        self.assertEqual(rogue.post("/api/auth/login", json={"username": "rogue", "password": "password123"}).status_code, 200)
+        self.assertEqual(rogue.get("/api/review-queue", headers=ADMIN_H).status_code, 401)
+        auth.ensure_demo_users(db)
+        self.assertIsNone(db.get_user("rogue"))
+        with db.connect() as conn:
+            admins = [r[0] for r in conn.execute("SELECT username FROM users WHERE role = 'reviewer'")]
+        self.assertEqual(admins, ["admin"])
+
+    def test_user_account_cannot_log_in_on_admin_portal(self):
+        c = _client()
+        r = c.post("/api/auth/login", json={"username": CLERK[0], "password": CLERK[1], "side": "admin"})
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(c.get("/api/auth/me", headers=ADMIN_H).status_code, 401)
+        r = c.post("/api/auth/login", json={"username": REVIEWER[0], "password": REVIEWER[1], "side": "user"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_user_cookie_is_useless_on_admin_portal(self):
+        c = _client(CLERK)
+        tok = c.cookies.get(auth.COOKIE_NAMES["user"])
+        forged = TestClient(app)
+        forged.cookies.set(auth.COOKIE_NAMES["admin"], tok)  # put a clerk token into the admin cookie slot
+        self.assertEqual(forged.get("/api/auth/me", headers=ADMIN_H).status_code, 401)
+        self.assertEqual(forged.get("/api/review-queue").status_code, 401)
+
+    def test_two_portals_signed_in_independently(self):
+        c = _client()
+        self.assertEqual(c.post("/api/auth/login", json={"username": CLERK[0], "password": CLERK[1], "side": "user"}).status_code, 200)
+        self.assertEqual(c.post("/api/auth/login", json={"username": REVIEWER[0], "password": REVIEWER[1], "side": "admin"}).status_code, 200)
+        self.assertEqual(c.get("/api/auth/me", headers=USER_H).json()["role"], "clerk")
+        self.assertEqual(c.get("/api/auth/me", headers=ADMIN_H).json()["role"], "reviewer")
+        self.assertEqual(c.get("/api/dashboard", headers=USER_H).json()["scope"], "mine")
+        self.assertEqual(c.get("/api/dashboard", headers=ADMIN_H).json()["scope"], "all")
+        c.post("/api/auth/logout", headers=ADMIN_H)  # log out of the admin portal only
+        self.assertEqual(c.get("/api/auth/me", headers=ADMIN_H).status_code, 401)
+        self.assertEqual(c.get("/api/auth/me", headers=USER_H).status_code, 200)
+
+    def test_csrf_state_changes_need_the_app_header(self):
+        c = _client(REVIEWER)
+        _held_run("RUN-CSRF-1", "clerk")
+        bare = TestClient(app)
+        bare.cookies.update(c.cookies)  # a forged cross-site request rides the victim's cookie, but has no custom header
+        r = bare.post("/api/runs/RUN-CSRF-1/review", json={"action": "approve"})
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(db.get_run("RUN-CSRF-1")["review_status"], "PENDING")
+        self.assertEqual(bare.get("/api/auth/me", headers=ADMIN_H).status_code, 200)  # reads are unaffected
+        self.assertEqual(c.post("/api/runs/RUN-CSRF-1/review", json={"action": "approve"}, headers=ADMIN_H).status_code, 200)
+
+    def test_https_cookie_flags(self):
+        c = _client()
+        r = c.post("/api/auth/login", json={"username": CLERK[0], "password": CLERK[1], "side": "user"},
+                   headers={"X-Forwarded-Proto": "https"})
+        cookie = r.headers["set-cookie"].lower()
+        for flag in ("secure", "samesite=none", "partitioned", "httponly"):
+            self.assertIn(flag, cookie)
+        local = _client().post("/api/auth/login", json={"username": CLERK[0], "password": CLERK[1], "side": "user"})
+        self.assertIn("samesite=lax", local.headers["set-cookie"].lower())
+        self.assertNotIn("secure", local.headers["set-cookie"].lower())
+
+    def test_review_cannot_happen_twice(self):
+        _held_run("RUN-TWICE-1", "clerk")
+        self.assertEqual(db.review_run("RUN-TWICE-1", "approve", "AP Admin", "")["review_status"], "APPROVED")
+        with self.assertRaises(ValueError):
+            db.review_run("RUN-TWICE-1", "approve", "AP Admin", "")
+
+    def test_admin_hint_hidden_once_admin_password_changed(self):
+        from app.config import settings
+        old = settings.admin_password
+        try:
+            settings.admin_password = "a-private-password-for-the-public-site"
+            accts = _client().get("/api/auth/config").json()["demo_accounts"]
+            self.assertEqual([a["side"] for a in accts], ["user", "user"])  # user demos stay, admin hint is gone
+        finally:
+            settings.admin_password = old
+            auth.ensure_demo_users(db)
+
+    def test_demo_accounts_on_both_sides(self):
+        accts = _client().get("/api/auth/config").json()["demo_accounts"]
+        self.assertGreaterEqual(sum(a["side"] == "user" for a in accts), 2)
+        self.assertEqual([a["username"] for a in accts if a["side"] == "admin"], ["admin"])
+
+
+if __name__ == "__main__":
+    unittest.main()
