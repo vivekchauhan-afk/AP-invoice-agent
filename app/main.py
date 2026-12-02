@@ -352,3 +352,26 @@ def run_eval():
     return {"started": started, "state": eval_state()}
 
 
+# ── files (signed-in) ─────────────────────────────────────────────────────────────
+def _safe_file(base: Path, filename: str, suffixes: tuple[str, ...]) -> Path:
+    target = base / Path(filename).name
+    if not target.exists() or target.suffix.lower() not in suffixes:
+        raise HTTPException(404, "File not found")
+    return target
+
+
+@app.get("/api/samples/{filename}", dependencies=SIGNED_IN)
+def sample_pdf(filename: str):
+    return FileResponse(_safe_file(settings.samples_dir, filename, (".pdf",)), media_type="application/pdf")
+
+
+@app.get("/api/uploads/{filename}", dependencies=SIGNED_IN)
+def uploaded_pdf(filename: str):
+    return FileResponse(_safe_file(settings.uploads_dir, filename, (".pdf",)), media_type="application/pdf")
+
+
+@app.get("/api/previews/{filename}", dependencies=SIGNED_IN)
+def preview(filename: str):
+    return FileResponse(_safe_file(settings.uploads_dir / "previews", filename, (".png",)), media_type="image/png")
+
+
