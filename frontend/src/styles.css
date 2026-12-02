@@ -322,3 +322,29 @@ details.disclosure > .body { padding: 12px; }
 .field .input, .field .select { width: 100%; }
 .switch { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 500; }
 
+/* ── Sign-in ─────────────────────────────────────────── */
+.login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background:
+  radial-gradient(1200px 500px at 50% -10%, var(--brand-soft), transparent 70%), var(--bg); }
+.login-card { width: 100%; max-width: 420px; padding: 28px; box-shadow: var(--shadow-lg); }
+.demo-acct { display: flex; gap: 8px; align-items: flex-start; text-align: left; border: 1px solid var(--info-border);
+  background: var(--surface); border-radius: 8px; padding: 7px 9px; cursor: pointer; width: 100%; font-size: 12.5px; }
+.demo-acct:hover { border-color: var(--brand); }
+.user-box { display: flex; align-items: center; gap: 10px; padding: 10px 8px; border-radius: 10px; background: var(--surface-2);
+  border: 1px solid var(--border); margin-bottom: 8px; }
+.user-avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 12.5px;
+  background: var(--brand-soft); color: var(--brand); flex: none; }
+.portal-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
+.portal-badge.user { background: var(--info-soft); color: var(--info); }
+.portal-badge.admin { background: var(--warning-soft); color: var(--warning); }
+.portal-link { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface-2); color: var(--text); text-decoration: none; line-height: 1.45; }
+.portal-link:hover { border-color: var(--brand); }
+.portal-link.user > svg:first-child { color: var(--info); }
+.portal-link.admin > svg:first-child { color: var(--warning); }
+.link-btn { border: 0; background: none; padding: 0; color: var(--brand); font: inherit; font-weight: 600; cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+.topbar { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin: -8px 0 16px; flex-wrap: wrap; }
+.topbar .who { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.role-pill { display: inline-block; white-space: nowrap; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; margin-top: 2px; }
+.role-pill.clerk { background: var(--info-soft); color: var(--info); }
+.role-pill.reviewer { background: var(--warning-soft); color: var(--warning); }
