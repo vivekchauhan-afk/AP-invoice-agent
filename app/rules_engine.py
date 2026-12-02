@@ -576,3 +576,233 @@ def evaluate_po_and_tolerance(
     return checks, fin_summary
 
 
+def _evaluate_po(
+    extracted: ExtractedInvoice,
+    vendor_match: VendorMatchResult,
+    po_match: POMatchResult,
+    rules_cfg: BusinessRulesConfig,
+) -> tuple[list[RuleCheck], dict[str, Any]]:
+    """Evaluate PO ownership, currency, split billing balance, and variance tolerances."""
+    checks: list[RuleCheck] = []
+    inv_total = round(float(extracted.total_amount), 2) if extracted.total_amount is not None else 0.0
+
+    fin_summary: dict[str, Any] = {
+        "po_total": None,
+        "previously_invoiced": None,
+        "remaining_before": None,
+        "this_invoice_total": inv_total,
+        "remaining_after": None,
+        "variance_amount": None,
+        "variance_percent": None,
+        "within_tolerance": None,
+        "savings_protected": 0.0,
+    }
+
+    if not po_match.matched or not po_match.po_data:
+        checks.append(
+            RuleCheck(
+                rule_id="RULE-PO-01",
+                rule_name="Purchase order found",
+                category="po_match",
+                status="FAIL",
+                summary=po_match.rationale or "Could not match invoice to any open Purchase Order (explicit or implied).",
+                details={"method": po_match.match_method, "candidates": [c.model_dump() for c in po_match.candidates]},
+            )
+        )
+        return checks, fin_summary
+
+    po = po_match.po_data
+    po_total = round(float(po["total_amount"]), 2)
+    prev_invoiced = round(float(po["invoiced_to_date"]), 2)
+    remaining_before = round(po_total - prev_invoiced, 2)
+    remaining_after = round(remaining_before - inv_total, 2)
+
+    fin_summary.update(
+        {
+            "po_total": po_total,
+            "previously_invoiced": prev_invoiced,
+            "cumulative_billed_incl_this": round(prev_invoiced + inv_total, 2),
+            "remaining_before": remaining_before,
+            "remaining_after": remaining_after,
+        }
+    )
+
+    # 1. PO Match Rule
+    match_status = "PASS" if po_match.match_method == "explicit_po_lookup" else "WARN"
+    match_note = (
+        f"{po['po_number']} is printed on the invoice ({po['description']})."
+        if po_match.match_method == "explicit_po_lookup"
+        else f"No PO printed — inferred {po['po_number']} by deterministic scoring ({po_match.confidence:.2f}): {po_match.rationale}"
+    )
+    checks.append(
+        RuleCheck(
+            rule_id="RULE-PO-01",
+            rule_name="Purchase order found",
+            category="po_match",
+            status=match_status,  # type: ignore[arg-type]
+            summary=match_note,
+            details={"method": po_match.match_method, "po_number": po["po_number"], "rationale": po_match.rationale},
+        )
+    )
+
+    # 2. Vendor-PO Ownership & Currency Check
+    if vendor_match.vendor_id and po["vendor_id"] != vendor_match.vendor_id:
+        checks.append(
+            RuleCheck(
+                rule_id="RULE-PO-02",
+                rule_name="PO belongs to this vendor & currency",
+                category="po_match",
+                status="FAIL",
+                summary=(
+                    f"Vendor mismatch: invoice vendor {vendor_match.vendor_id} does not own "
+                    f"{po['po_number']} (issued to {po['vendor_id']})."
+                ),
+                details={"invoice_vendor": vendor_match.vendor_id, "po_vendor": po["vendor_id"]},
+            )
+        )
+        return checks, fin_summary
+
+    if extracted.currency.upper() != str(po["currency"]).upper():
+        checks.append(
+            RuleCheck(
+                rule_id="RULE-PO-02",
+                rule_name="PO belongs to this vendor & currency",
+                category="po_match",
+                status="FAIL",
+                summary=f"Currency mismatch: invoice is {extracted.currency}, PO is {po['currency']}.",
+                details={"invoice_currency": extracted.currency, "po_currency": po["currency"]},
+            )
+        )
+        return checks, fin_summary
+
+    checks.append(
+        RuleCheck(
+            rule_id="RULE-PO-02",
+            rule_name="PO belongs to this vendor & currency",
+            category="po_match",
+            status="PASS",
+            summary=f"The PO was issued to {po['vendor_name']}, in {po['currency']} — matches the invoice.",
+            details={"po_vendor": po["vendor_id"], "currency": po["currency"]},
+        )
+    )
+
+    # 3. Balance, Split-Billing & Tolerance Check
+    if remaining_before <= 0.01:
+        overage = inv_total
+        fin_summary["variance_amount"] = overage
+        fin_summary["variance_percent"] = round((overage / po_total) * 100, 2) if po_total else 100.0
+        fin_summary["within_tolerance"] = False
+        fin_summary["savings_protected"] = overage
+        checks.append(
+            RuleCheck(
+                rule_id="RULE-TOL-01",
+                rule_name="Amount fits the PO balance",
+                category="tolerance",
+                status="FAIL",
+                summary=(
+                    f"{po['po_number']} is already closed/fully invoiced (${prev_invoiced:,.2f} of ${po_total:,.2f}); "
+                    f"remaining balance is $0.00."
+                ),
+                details=fin_summary,
+            )
+        )
+        return checks, fin_summary
+
+    # Variance relative to remaining PO balance
+    variance_amt = round(inv_total - remaining_before, 2)
+    variance_pct = round((abs(variance_amt) / po_total) * 100, 2) if po_total else 0.0
+    fin_summary["variance_amount"] = variance_amt
+    fin_summary["variance_percent"] = round((variance_amt / po_total) * 100, 2) if po_total else 0.0
+
+    # Case A: Partial draw on a split-billing PO (under remaining balance)
+    if po.get("allow_split_billing") and variance_amt < -0.05:
+        fin_summary["within_tolerance"] = True
+        checks.append(
+            RuleCheck(
+                rule_id="RULE-TOL-01",
+                rule_name="Amount fits the PO balance",
+                category="tolerance",
+                status="PASS",
+                summary=(
+                    f"Valid split-PO partial invoice of ${inv_total:,.2f} against ${remaining_before:,.2f} remaining "
+                    f"(${remaining_after:,.2f} left on {po['po_number']})."
+                ),
+                details=fin_summary,
+            )
+        )
+        return checks, fin_summary
+
+    # Case B: Exact match to remaining balance
+    if abs(variance_amt) <= max(rules_cfg.math_rounding_tolerance, 0.05):
+        fin_summary["within_tolerance"] = True
+        checks.append(
+            RuleCheck(
+                rule_id="RULE-TOL-01",
+                rule_name="Amount fits the PO balance",
+                category="tolerance",
+                status="PASS",
+                summary=f"Invoice total (${inv_total:,.2f}) matches PO balance (${remaining_before:,.2f}) exactly.",
+                details=fin_summary,
+            )
+        )
+        return checks, fin_summary
+
+    # Case C: Under-billing on a single-shipment PO → partial invoice, low risk, but worth a note
+    if variance_amt < -0.05:
+        fin_summary["within_tolerance"] = True
+        fin_summary["partial_invoice"] = True
+        checks.append(
+            RuleCheck(
+                rule_id="RULE-TOL-01",
+                rule_name="Amount fits the PO balance",
+                category="tolerance",
+                status="WARN",
+                summary=(
+                    f"Partial invoice: ${inv_total:,.2f} is ${-variance_amt:,.2f} below the ${remaining_before:,.2f} "
+                    f"remaining on {po['po_number']}, which is a single-shipment PO. Confirm the rest isn't billed separately."
+                ),
+                details=fin_summary,
+            )
+        )
+        return checks, fin_summary
+
+    # Case D: Over-billing → tolerance applies (BOTH % and $ limits must hold)
+    within_pct = variance_pct <= rules_cfg.price_tolerance_percent
+    within_amt = abs(variance_amt) <= rules_cfg.price_tolerance_amount
+    within_tol = within_pct and within_amt
+    fin_summary["within_tolerance"] = within_tol
+
+    if within_tol:
+        checks.append(
+            RuleCheck(
+                rule_id="RULE-TOL-01",
+                rule_name="Amount fits the PO balance",
+                category="tolerance",
+                status="WARN",
+                summary=(
+                    f"Billed ${variance_amt:,.2f} ({fin_summary['variance_percent']:+.2f}%) over the PO balance — inside "
+                    f"the allowed tolerance (≤ {rules_cfg.price_tolerance_percent:.1f}% and ≤ ${rules_cfg.price_tolerance_amount:,.2f})."
+                ),
+                details=fin_summary,
+            )
+        )
+    else:
+        fin_summary["savings_protected"] = variance_amt
+        checks.append(
+            RuleCheck(
+                rule_id="RULE-TOL-01",
+                rule_name="Amount fits the PO balance",
+                category="tolerance",
+                status="FAIL",
+                summary=(
+                    f"Over-billed: invoice ${inv_total:,.2f} vs ${remaining_before:,.2f} left on the PO — "
+                    f"${variance_amt:,.2f} ({fin_summary['variance_percent']:+.2f}%) over, beyond the allowed "
+                    f"{rules_cfg.price_tolerance_percent:.1f}% / ${rules_cfg.price_tolerance_amount:,.2f}."
+                ),
+                details=fin_summary,
+            )
+        )
+
+    return checks, fin_summary
+
+
