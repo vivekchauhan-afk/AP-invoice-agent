@@ -139,3 +139,58 @@ def _status_of(checks: list[RuleCheck]) -> str:
     return "passed"
 
 
+def _template_explanation(
+    code: str, label: str, reasons: list[str], extracted: ExtractedInvoice, vendor: VendorMatchResult,
+    checks: list[RuleCheck], vendor_email: str, buyer_email: Optional[str],
+) -> dict[str, Any]:
+    """Deterministic fallback explanation (used if the LLM is unavailable or its numbers don't verify)."""
+    who = vendor.canonical_name or extracted.vendor_name or "Unknown vendor"
+    inv = extracted.invoice_number or "(no invoice #)"
+    amt = f"{extracted.currency} {extracted.total_amount:,.2f}" if extracted.total_amount is not None else "an unknown amount"
+    fails = [c for c in checks if c.status == "FAIL"]
+    warns = [c for c in checks if c.status == "WARN"]
+    lead = (fails or warns or [None])[0]
+    summary = f"{who} invoice {inv} for {amt} — {label}."
+    if reasons:
+        summary += " Reasons: " + "; ".join(REASON_LABELS.get(r, r).lower() for r in reasons) + "."
+    elif lead is None:
+        summary += " Every control passed: vendor, bank details, math, PO balance, duplicates and guardrails."
+    bullets = [f"{c.rule_name}: {c.summary}" for c in (fails + warns)][:6] or [
+        f"{c.rule_name}: {c.summary}" for c in checks if c.status == "PASS"
+    ][:5]
+    next_action = {
+        "AUTO_APPROVE": "Voucher is queued for the next payment batch; no action needed.",
+        "APPROVE_WITH_NOTE": "Voucher is queued for payment; the audit note is attached for month-end review.",
+        "HOLD_FOR_REVIEW": "The AP admin must check the flagged items in the Review queue and approve or reject before payment.",
+        "REJECT_DUPLICATE": "Do not pay. Notify the vendor that this invoice was already received/paid.",
+        "REJECT_INCOMPLETE": "Do not pay. Return the invoice to the vendor for correction and re-issue.",
+    }[code]
+    draft = None
+    if code not in ("AUTO_APPROVE", "APPROVE_WITH_NOTE"):
+        # Fraud signals go internally — never to a contact printed on a possibly-forged invoice.
+        internal = any(r in reasons for r in ("BANK_DETAILS_CHANGED", "PROMPT_INJECTION", "HIDDEN_TEXT", "SYSTEM_ERROR"))
+        if internal:
+            to = AP_LEAD_EMAIL
+        elif code == "HOLD_FOR_REVIEW":
+            to = buyer_email or AP_LEAD_EMAIL
+        else:
+            to = vendor_email
+        body_lines = [f"- {REASON_LABELS.get(r, r)}" for r in reasons]
+        draft = {
+            "recipient": to,
+            "subject": f"{label}: {who} invoice {inv}",
+            "body": (
+                f"Hello,\n\nInvoice {inv} from {who} ({amt}) was not approved for payment:\n"
+                + "\n".join(body_lines)
+                + ("\n\n" + lead.summary if lead is not None else "")
+                + "\n\nPlease review and advise.\n\nThanks,\nAccounts Payable"
+            ),
+        }
+    return {
+        "executive_summary": summary,
+        "reasoning_bullets": bullets,
+        "recommended_next_action": next_action,
+        "communication_draft": draft,
+    }
+
+
