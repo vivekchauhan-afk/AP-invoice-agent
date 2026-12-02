@@ -185,3 +185,42 @@ class POMatchResult(BaseModel):
     candidates: list[POCandidate] = Field(default_factory=list)
 
 
+class RuleCheck(BaseModel):
+    rule_id: str
+    rule_name: str
+    category: Literal[
+        "guardrail", "grounding", "completeness", "vendor", "math", "duplicate", "po_match", "tolerance"
+    ]
+    status: CheckStatus
+    summary: str
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class MathVerification(BaseModel):
+    passed: bool
+    status: CheckStatus
+    line_items_sum: Optional[float] = None
+    computed_pre_tax: Optional[float] = None
+    computed_tax: Optional[float] = None
+    computed_total: Optional[float] = None
+    stated_subtotal: Optional[float] = None
+    stated_tax: Optional[float] = None
+    stated_total: Optional[float] = None
+    discrepancy_amount: Optional[float] = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class DuplicateCheckResult(BaseModel):
+    is_duplicate: bool
+    is_suspected: bool = False  # near-duplicate: hold for a human, don't auto-reject
+    match_tier: Optional[
+        Literal["file_hash", "exact_invoice_id", "normalized_invoice_id", "content_fingerprint", "fuzzy_near_duplicate"]
+    ] = None
+    matched_run_id: Optional[str] = None
+    matched_invoice_number: Optional[str] = None
+    matched_date: Optional[str] = None
+    matched_amount: Optional[float] = None
+    similarity: Optional[float] = None
+    reason: str = ""
+
+
