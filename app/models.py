@@ -247,3 +247,27 @@ class FinalDecision(BaseModel):
     communication_draft: Optional[dict[str, Any]] = None
 
 
+class LLMCallTrace(BaseModel):
+    stage: str
+    model: str
+    requested_model: str = ""
+    reasoning_effort: str
+    latency_ms: int
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    attempts: int = 1
+    fallback_used: bool = False
+    reasoning_text: Optional[str] = None
+    raw_json: Optional[str] = None
+
+
+class PipelineStageEvent(BaseModel):
+    stage_index: int
+    stage_key: str
+    stage_title: str
+    status: StageStatus
+    duration_ms: Optional[int] = None
+    summary: str = ""
+    payload: Optional[dict[str, Any]] = None
+
+
