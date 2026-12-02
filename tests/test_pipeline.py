@@ -157,3 +157,57 @@ class TestVendorBankAndMath(unittest.TestCase):
         self.assertTrue(any(c.rule_id == "RULE-CMP-01" and c.status == "FAIL" for c in checks2))
 
 
+class TestPOMatchingAndDuplicates(unittest.TestCase):
+    def setUp(self):
+        self.db = _temp_db()
+        self.cfg = BusinessRulesConfig()
+
+    def test_implied_po_clear_winner(self):
+        vendors = self.db.list_vendors()
+        ex = ExtractedInvoice(vendor_name="Meridian Freight", total_amount=8958.40,
+                              po_reference_clues=["Q4 Cold-Chain West Coast Freight - Contract Batch Nov"],
+                              line_items=[ExtractedLineItem(description="Refrigerated Linehaul LAX to SEA - 4 Runs")])
+        vm, _ = resolve_vendor(ex, vendors)
+        doc = _doc("Dispatch Ref: WEST-COLDCHAIN-NOV  Attn: Marcus Vance")
+        pm = match_purchase_order(ex, vm, doc, self.db.list_purchase_orders(), self.db.get_purchase_order, self.cfg)
+        self.assertTrue(pm.matched)
+        self.assertEqual((pm.po_number, pm.match_method), ("PO-2026-0419", "implied_scored_match"))
+
+    def test_implied_po_ambiguous_or_unmatched(self):
+        ex = ExtractedInvoice(vendor_name="Unknown Co", total_amount=5000.0)
+        vm = VendorMatchResult(matched=False)
+        pm = match_purchase_order(ex, vm, _doc("services rendered"), self.db.list_purchase_orders(),
+                                  self.db.get_purchase_order, self.cfg)
+        self.assertFalse(pm.matched)
+        self.assertIn(pm.match_method, ("ambiguous", "unmatched"))
+        self.assertTrue(pm.candidates)
+
+    def test_duplicate_tiers(self):
+        vendors = self.db.list_vendors()
+        existing = self.db.find_active_invoices_for_duplicate_check()
+        inv = ExtractedInvoice(vendor_name="Nordic Security Audits Ltd.", invoice_number="INV-NRD-509-R",
+                               invoice_date="2026-11-18", total_amount=9500.0)
+        vm, _ = resolve_vendor(inv, vendors)
+        res, rule = check_duplicates(inv, vm, "PO-2026-0431", existing, self.cfg)
+        self.assertEqual((res.is_duplicate, res.match_tier, rule.status), (True, "normalized_invoice_id", "FAIL"))
+
+        same_file, _ = check_duplicates(ExtractedInvoice(), VendorMatchResult(matched=False), None, existing, self.cfg,
+                                        file_sha256="seed-sha-nrd-509")
+        self.assertEqual(same_file.match_tier, "file_hash")
+
+        fuzzy = ExtractedInvoice(vendor_name="Nordic Security Audits Ltd.", invoice_number="INV-NRD-590",
+                                 invoice_date="2026-11-20", total_amount=9500.0)
+        res3, rule3 = check_duplicates(fuzzy, vm, None, existing, self.cfg)
+        self.assertEqual((res3.is_duplicate, res3.is_suspected, res3.match_tier), (False, True, "fuzzy_near_duplicate"))
+
+    def test_split_po_overbill(self):
+        vendors = self.db.list_vendors()
+        inv = ExtractedInvoice(vendor_name="Vanguard Precision Manufacturing LLC", currency="USD", total_amount=18500.0)
+        vm, _ = resolve_vendor(inv, vendors)
+        pm = POMatchResult(matched=True, po_number="PO-2026-0425", match_method="explicit_po_lookup", confidence=1.0,
+                           po_data=self.db.get_purchase_order("PO-2026-0425"))
+        checks, fin = evaluate_po_and_tolerance(inv, vm, pm, self.cfg)
+        self.assertEqual((fin["remaining_before"], fin["variance_amount"]), (16000.0, 2500.0))
+        self.assertTrue(any(c.rule_id == "RULE-TOL-01" and c.status == "FAIL" for c in checks))
+
+
