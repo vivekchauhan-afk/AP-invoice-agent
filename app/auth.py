@@ -201,3 +201,50 @@ def using_default_passwords() -> bool:
 # ── cookie helpers & FastAPI dependencies ────────────────────────────────────────
 
 
+def is_https(request: Request) -> bool:
+    """True when the browser reached us over HTTPS — directly, or through a hosting proxy (Hugging Face, Render…)."""
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return (proto or request.url.scheme) == "https"
+
+
+def _write_cookie(response: Response, name: str, value: str, max_age: int, https: bool) -> None:
+    """Local http → SameSite=Lax. Hosted https → Secure; SameSite=None; Partitioned, so the login also works when the
+    app is shown inside another site's frame (the Hugging Face Space page embeds the app in an iframe).
+    SameSite=None is made safe by the CSRF check in main.py (state-changing calls need a custom header).
+    Written by hand because Starlette only emits `Partitioned` on Python 3.14+. Values are base64url tokens (or
+    empty), so no quoting is needed."""
+    parts = [f"{name}={value}", "Path=/", f"Max-Age={max_age}", "HttpOnly"]
+    if max_age <= 0:
+        parts.append("Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+    parts += ["Secure", "SameSite=None", "Partitioned"] if https else ["SameSite=Lax"]
+    response.headers.append("set-cookie", "; ".join(parts))
+
+
+def set_session_cookie(response: Response, token: str, side: str, https: bool = False) -> None:
+    _write_cookie(response, COOKIE_NAMES[side], token, 3600 * settings.session_hours, https)
+
+
+def clear_session_cookie(response: Response, side: Optional[str] = None, https: bool = False) -> None:
+    for s in ([side] if side else SIDES):
+        _write_cookie(response, COOKIE_NAMES[s], "", 0, https)
+
+
+def client_ip(request: Request) -> str:
+    """Best-effort caller IP (first X-Forwarded-For hop behind a proxy). Used only for rate limiting."""
+    fwd = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    return fwd or (request.client.host if request.client else "unknown")
+
+
+def request_side(request: Request) -> Optional[str]:
+    """Which portal the request comes from: the X-Portal header (API calls), else the page URL in Referer
+    (PDF previews loaded by <iframe>), else unknown."""
+    side = request.headers.get("x-portal", "").strip().lower()
+    if side in SIDES:
+        return side
+    path = urlparse(request.headers.get("referer", "")).path.rstrip("/")
+    for s in SIDES:
+        if path == f"/{s}" or path.startswith(f"/{s}/"):
+            return s
+    return None
+
+
