@@ -164,3 +164,11 @@ class LedgerDB:
             return conn.execute("DELETE FROM users WHERE role = 'reviewer' AND username <> ?",
                                 (username.strip().lower(),)).rowcount
 
+    def _migrate(self) -> None:
+        with self.connect() as conn:
+            for table, cols in self._MIGRATIONS.items():
+                existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+                for col, ddl in cols.items():
+                    if col not in existing:
+                        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+
