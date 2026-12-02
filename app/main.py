@@ -101,3 +101,35 @@ if (FRONTEND_DIST / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
 
 
+# Route guards: the endpoint only needs "is someone signed in" / "is it the admin", not the user object itself
+SIGNED_IN = [Depends(current_user)]
+ADMIN_ONLY = [Depends(require_reviewer)]
+
+ALLOWED_MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b")
+ModelName = Literal["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+Effort = Literal["low", "medium", "high"]
+
+
+class SampleRunRequest(BaseModel):
+    filename: str
+    model: Optional[ModelName] = None
+    reasoning_effort: Optional[Effort] = None
+
+
+Side = Literal["user", "admin"]
+SIDE_ROLE = {"user": "clerk", "admin": "reviewer"}
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
+    side: Optional[Side] = None  # which tab of the sign-in screen was used; the account's role must match it
+
+
+class SignupRequest(BaseModel):
+    side: Side
+    username: str = Field(pattern=r"^[A-Za-z0-9._-]{3,32}$")
+    display_name: str = Field(min_length=2, max_length=60)
+    password: str = Field(min_length=8, max_length=256)
+
+
