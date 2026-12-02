@@ -122,3 +122,51 @@ function Grounding({ fields = [] }) {
   );
 }
 
+function Extracted({ x, trace }) {
+  const tech = useTech();
+  if (!x) return null;
+  return (
+    <div className="stack">
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}>
+        <KV items={[
+          ["Document type", DOC_TYPE[x.document_type] || x.document_type],
+          ["Vendor", x.vendor_name], ["Invoice #", x.invoice_number],
+          ["Invoice date", x.invoice_date], ["Due date", x.due_date], ["Payment terms", x.payment_terms],
+        ]} />
+        <KV items={[
+          ["PO number", x.po_number_explicit], ["PO clues", x.po_reference_clues?.length ? x.po_reference_clues.join(" · ") : null],
+          ["Tax", { separated: "shown separately", embedded: "included in prices", exempt_or_zero: "none / exempt", unclear: "unclear" }[x.tax_treatment]],
+          ["Pay to (bank)", x.remit_bank_account ? `${x.remit_bank_name || ""} ${x.remit_bank_account}` : null],
+          ["Currency", x.currency], tech && ["Model confidence", pct((x.extraction_confidence || 0) * 100)],
+        ]} />
+      </div>
+      <div className="table-wrap card" style={{ boxShadow: "none" }}>
+        <table className="table">
+          <thead><tr><th>Line item</th><th className="num">Qty</th><th className="num">Unit price</th><th className="num">Line total</th></tr></thead>
+          <tbody>
+            {x.line_items?.length ? x.line_items.map((li, i) => (
+              <tr key={i}>
+                <td>{li.description} {li.is_bundled && <Chip tone="info">bundled</Chip>} {li.tax_included_in_line && <Chip>tax incl.</Chip>}</td>
+                <td className="num">{li.quantity ?? "—"}</td>
+                <td className="num">{money(li.unit_price, x.currency)}</td>
+                <td className="num">{money(li.line_total, x.currency)}</td>
+              </tr>
+            )) : <tr><td colSpan={4} className="muted">No line items found</td></tr>}
+            <tr><td className="right muted" colSpan={3}>Subtotal</td><td className="num">{money(x.subtotal, x.currency)}</td></tr>
+            <tr><td className="right muted" colSpan={3}>Tax {x.tax_rate_percent ? `(${x.tax_rate_percent}%)` : ""}</td><td className="num">{money(x.tax_amount, x.currency)}</td></tr>
+            {x.shipping_or_fees ? <tr><td className="right muted" colSpan={3}>Fees</td><td className="num">{money(x.shipping_or_fees, x.currency)}</td></tr> : null}
+            <tr><td className="right" colSpan={3}><b>Total</b></td><td className="num"><b>{money(x.total_amount, x.currency)}</b></td></tr>
+          </tbody>
+        </table>
+      </div>
+      {x.missing_critical_fields?.length > 0 && (
+        <div className="callout warning"><div className="callout-title"><AlertTriangle size={14} /> Not found on the invoice</div>{x.missing_critical_fields.map((f) => f.replaceAll("_", " ")).join(", ")}</div>
+      )}
+      {x.extraction_notes?.length > 0 && (
+        <Section title="Notes from the AI"><ul style={{ margin: 0, paddingLeft: 18 }}>{x.extraction_notes.map((n, i) => <li key={i} className="small">{n}</li>)}</ul></Section>
+      )}
+      <Trace trace={trace} />
+    </div>
+  );
+}
+
