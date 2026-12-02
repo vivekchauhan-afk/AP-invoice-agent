@@ -119,3 +119,23 @@ def scan_for_injection(raw_text: str, hidden_text: str = "") -> list[InjectionFi
 
 # ── 2b. Is this document even an invoice? (out-of-scope guardrail) ───────────────────
 
+# Structural invoice phrases only. The bare word "invoice" is deliberately NOT a signal: documents that merely
+# talk ABOUT invoices (guides, policies, emails) would otherwise look like invoices.
+_INVOICE_SIGNALS = [
+    ("tax invoice", r"\btax invoice\b"), ("bill to", r"\bbill(?:ed)? to\b"), ("amount due", r"\bamount due\b"),
+    ("total due", r"\btotal due\b"), ("balance due", r"\bbalance due\b"), ("total amount", r"\btotal amount\b"),
+    ("remit to", r"\bremit\b"), ("payment terms", r"\b(?:payment )?terms\s*:"), ("due date", r"\bdue date\b"),
+    ("statement of fees", r"\bstatement of fees\b"), ("freight bill", r"\bfreight bill\b"), ("subtotal", r"\bsub-?total\b"),
+    ("net terms", r"\bnet \d{1,3}\b"), ("invoice number field", r"\binvoice\s*(?:no\.?|number|#)\s*:"),
+]
+
+
+def invoice_signals(text: str) -> list[str]:
+    """Deterministic second opinion on document type: which invoice-structure phrases appear in the text."""
+    low = (text or "").lower()
+    return [name for name, pat in _INVOICE_SIGNALS if re.search(pat, low)]
+
+
+# ── 3. Field grounding (anti-hallucination) ──────────────────────────────────────────
+
+
