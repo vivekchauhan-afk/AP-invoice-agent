@@ -165,3 +165,17 @@ def _find_number(value: float, blob: str) -> Optional[re.Match]:
     return None
 
 
+def _date_variants(iso: str) -> list[str]:
+    try:
+        d = datetime.strptime(iso[:10], "%Y-%m-%d")
+    except ValueError:
+        return [iso]
+    day = str(d.day)
+    return [
+        d.strftime("%Y-%m-%d"), d.strftime("%d/%m/%Y"), d.strftime("%m/%d/%Y"), d.strftime("%d-%m-%Y"),
+        d.strftime("%d.%m.%Y"), f"{d.strftime('%b')} {day}, {d.year}", f"{d.strftime('%B')} {day}, {d.year}",
+        f"{day} {d.strftime('%b')} {d.year}", f"{day} {d.strftime('%B')} {d.year}",
+        d.strftime("%b %d, %Y"), d.strftime("%d %b %Y"),
+    ]
+
+
