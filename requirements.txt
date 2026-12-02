@@ -1,0 +1,18 @@
+# Pinned to the exact versions the test suite and the 8-case evaluation were run with,
+# so the hosted copy behaves exactly like the local one.
+fastapi==0.136.1
+starlette==1.0.0
+uvicorn[standard]==0.47.0
+python-multipart==0.0.30
+pydantic==2.13.4
+pydantic-settings==2.14.1
+groq==0.37.1
+httpx==0.28.1
+pdfplumber==0.11.10
+pypdfium2==5.15.2
+rapidocr-onnxruntime==1.4.4
+onnxruntime==1.23.2
+opencv-python==5.0.0.93
+pillow==12.2.0
+numpy==2.2.6
+reportlab==5.1.0
