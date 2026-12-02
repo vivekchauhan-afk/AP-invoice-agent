@@ -71,3 +71,45 @@ export async function openPdf(url) {
   }
 }
 
+/** Stream a pipeline run. onEvent(type, data) is called for run_started | stage | completed | pipeline_error. */
+export async function streamRun({ sample, file, model, effort }, onEvent, signal) {
+  let res;
+  if (file) {
+    const fd = new FormData();
+    fd.append("file", file);
+    if (model) fd.append("model", model);
+    if (effort) fd.append("reasoning_effort", effort);
+    res = await fetch("/api/process/upload", { method: "POST", body: fd, signal, headers: PORTAL_HEADERS });
+  } else {
+    res = await fetch("/api/process/sample", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...PORTAL_HEADERS },
+      body: JSON.stringify({ filename: sample, model, reasoning_effort: effort }),
+      signal,
+    });
+  }
+  if (res.status === 401) signalExpired("/api/process");
+  if (!res.ok || !res.body) throw new Error(`${res.status}: ${await errorDetail(res)}`);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      let type = "message";
+      const data = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) type = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+      }
+      if (data.length) {
+        try { onEvent(type, JSON.parse(data.join("\n"))); } catch (e) { console.error("bad SSE payload", e); }
+      }
+    }
+  }
+}
