@@ -63,3 +63,34 @@ export const REASON_TEXT = {
 };
 export const reasonText = (code) => REASON_TEXT[code] || code.toLowerCase().replaceAll("_", " ");
 
+/** Turn transport / API errors into something an AP clerk can act on. */
+export const friendlyError = (msg = "") => {
+  const m = String(msg);
+  if (/429|rate.?limit/i.test(m)) return "The AI service is busy right now. Wait ~30 seconds and try again.";
+  if (/Failed to fetch|NetworkError|ECONNREFUSED|Load failed/i.test(m)) return "Can't reach the server. Check your internet connection and try again (running locally? make sure `python run.py` is still running).";
+  if (/not a valid PDF|Only PDF/i.test(m)) return "That file isn't a PDF. Please choose a PDF invoice.";
+  if (/413|exceeds/i.test(m)) return "That file is too large (max 15 MB).";
+  if (/GROQ_API_KEY/i.test(m)) return "The AI key isn't configured. Add GROQ_API_KEY to .env (or to the hosting site's secrets) and restart.";
+  if (/^403: Request blocked/i.test(m)) return "That action was blocked for safety. Reload the page and try again.";
+  return m;
+};
+
+export const ago = (iso) => {
+  if (!iso) return "";
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min`;
+  const h = Math.round(mins / 60);
+  return h < 48 ? `${h} h` : `${Math.round(h / 24)} days`;
+};
+
+export const decisionMeta = (code) => DECISIONS[code] || { label: code, short: code, tone: "info", icon: AlertTriangle };
+
+export const statusTone = { passed: "success", warning: "warning", failed: "danger", running: "brand", skipped: "" };
+
+/** Resolve a CSS custom property to a concrete color (SVG presentation attributes can't use var()). */
+export const cssVar = (name, fallback = "#888") => {
+  if (typeof window === "undefined") return fallback;
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+};
