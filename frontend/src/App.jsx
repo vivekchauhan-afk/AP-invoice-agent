@@ -44,3 +44,51 @@ const pdfUrlFor = (doc, sample) => {
 
 const initials = (name = "") => name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join("") || "?";
 
+/** Top level: who is signed in? → sign-in screen, or the workspace for that role. */
+export default function App() {
+  const [user, setUser] = useState(undefined); // undefined = checking, null = signed out
+  const [notice, setNotice] = useState(null);
+  const [theme, setTheme] = useState(store.get("theme") || "auto");
+
+  useEffect(() => {
+    if (theme === "auto") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme;
+    store.set("theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    if (!PORTAL) { setUser(null); return undefined; }
+    api.me().then(setUser).catch(() => setUser(null));
+    const onExpired = () => {
+      setUser((u) => {
+        if (u) setNotice("Your session ended — please sign in again.");
+        return null;
+      });
+    };
+    window.addEventListener(AUTH_EXPIRED, onExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED, onExpired);
+  }, []);
+
+  const signOut = async () => {
+    try { await api.logout(); } catch { /* already signed out */ }
+    window.location.hash = "";
+    setNotice("You've been logged out.");
+    setUser(null);
+  };
+
+  if (!PORTAL) return <PortalChooser />;
+  if (user === undefined) {
+    return <div className="login-wrap"><Loader2 className="spin" style={{ color: "var(--brand)" }} /></div>;
+  }
+  if (!user) {
+    return (
+      <>
+        {notice && <div className="toast" role="status">{notice}</div>}
+        <LoginPage portal={PORTAL} onSignedIn={(u) => { setNotice(null); setUser(u); }} />
+      </>
+    );
+  }
+  // key → switching accounts starts from a clean workspace (no leftover run from the previous user)
+  return <Workspace key={user.username} user={user} onSignOut={signOut} theme={theme} setTheme={setTheme} />;
+}
+
