@@ -295,3 +295,24 @@ def run_detail(run_id: str, user: CurrentUser = Depends(current_user)):
     return run
 
 
+@app.get("/api/review-queue", dependencies=ADMIN_ONLY)
+def review_queue():
+    runs = [r for r in db.list_runs(include_seeded=False, include_result=True) if r["decision"] == "HOLD_FOR_REVIEW"]
+    return {"pending": [r for r in runs if r["review_status"] == "PENDING"],
+            "resolved": [r for r in runs if r["review_status"] in ("APPROVED", "REJECTED")]}
+
+
+@app.post("/api/runs/{run_id}/review")
+def review(run_id: str, body: ReviewAction, user: CurrentUser = Depends(require_reviewer)):
+    run = db.get_run(run_id)
+    if not run:
+        raise HTTPException(404, "Run not found")
+    # The admin has the final say on every held invoice: approve (pay) or reject. The decision, the admin's
+    # name, the time and the note are stored and shown to the user who submitted it.
+    try:
+        updated = db.review_run(run_id, body.action, user.display_name, body.note)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return updated
+
+
