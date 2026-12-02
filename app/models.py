@@ -32,3 +32,25 @@ class DocumentIngestResult(BaseModel):
     ingest_notes: list[str] = Field(default_factory=list)
 
 
+_CURRENCY_ALIASES = {"$": "USD", "US$": "USD", "USD$": "USD", "€": "EUR", "EURO": "EUR", "£": "GBP",
+                     "₹": "INR", "RS": "INR", "RS.": "INR", "INR₹": "INR", "¥": "JPY"}
+
+
+def _to_number(v: Any) -> Any:
+    """LLMs in JSON mode sometimes return '1,234.50', '$1,234.50' or '(50.00)'. Coerce; leave junk for Pydantic."""
+    if v is None or isinstance(v, (int, float)):
+        return v
+    if isinstance(v, str):
+        t = v.strip()
+        if t == "" or t.lower() in {"null", "none", "n/a", "na", "-", "tbd"}:
+            return None
+        neg = t.startswith("(") and t.endswith(")")
+        t = re.sub(r"[^\d.\-]", "", t)
+        try:
+            f = float(t)
+        except ValueError:
+            return v
+        return -abs(f) if neg else f
+    return v
+
+
