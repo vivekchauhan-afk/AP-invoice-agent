@@ -235,3 +235,66 @@ class GroqInvoiceLLM:
                 raise
         raise RuntimeError(f"Groq call failed after {attempts} attempts: {last_exc}")
 
+    def _call_validated(
+        self,
+        stage: str,
+        models: list[str],
+        reasoning_effort: str,
+        system_prompt: str,
+        user_prompt: str,
+        json_schema: Optional[dict[str, Any]],
+        contract: Optional[Type[BaseModel]],
+        max_completion_tokens: int,
+    ) -> tuple[dict[str, Any], LLMCallTrace]:
+        messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
+        start = time.perf_counter()
+        total_attempts = 0
+        last_err = ""
+        resp = None
+        model_used = models[0]
+        for _ in range(2):  # one self-correction round on contract violation
+            kwargs: dict[str, Any] = {
+                "messages": messages,
+                "temperature": 0.0,
+                "max_completion_tokens": max_completion_tokens,
+                "reasoning_effort": reasoning_effort,
+                "response_format": (
+                    {"type": "json_schema", "json_schema": json_schema} if json_schema else {"type": "json_object"}
+                ),
+            }
+            resp, model_used, attempts = self._create(kwargs, models)
+            total_attempts += attempts
+            content = resp.choices[0].message.content or ""
+            try:
+                parsed = json.loads(content)
+                if contract is not None:
+                    parsed = contract.model_validate(parsed).model_dump()
+                usage = getattr(resp, "usage", None)
+                trace = LLMCallTrace(
+                    stage=stage,
+                    model=model_used,
+                    requested_model=models[0],
+                    reasoning_effort=reasoning_effort,
+                    latency_ms=int((time.perf_counter() - start) * 1000),
+                    prompt_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
+                    completion_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
+                    attempts=total_attempts,
+                    fallback_used=model_used != models[0],
+                    reasoning_text=getattr(resp.choices[0].message, "reasoning", None),
+                    raw_json=content,
+                )
+                return parsed, trace
+            except (json.JSONDecodeError, ValidationError) as exc:
+                last_err = str(exc)[:800]
+                messages = messages + [
+                    {"role": "assistant", "content": content[:4000]},
+                    {"role": "user", "content": f"Your JSON violated the contract: {last_err}\nReturn corrected JSON only."},
+                ]
+        trace = LLMCallTrace(
+            stage=stage, model=model_used, requested_model=models[0], reasoning_effort=reasoning_effort,
+            latency_ms=int((time.perf_counter() - start) * 1000), attempts=total_attempts,
+            fallback_used=model_used != models[0],
+            raw_json=(resp.choices[0].message.content if resp else None),
+        )
+        raise LLMOutputError(f"{stage}: output failed schema validation twice ({last_err[:200]})", trace)
+
