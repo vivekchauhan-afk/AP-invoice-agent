@@ -323,3 +323,19 @@ class GroqInvoiceLLM:
         )
         return ExtractedInvoice(**parsed), trace
 
+    def explain_decision(self, facts: dict[str, Any]) -> tuple[LLMExplanation, LLMCallTrace]:
+        models = [settings.groq_explain_model]
+        if settings.groq_model not in models:
+            models.append(settings.groq_model)
+        parsed, trace = self._call_validated(
+            stage="explanation",
+            models=models,
+            reasoning_effort="low",
+            system_prompt=EXPLANATION_SYSTEM,
+            user_prompt=json.dumps(facts, indent=1, default=str),
+            json_schema=EXPLANATION_SCHEMA,
+            contract=LLMExplanation,
+            max_completion_tokens=2048,
+        )
+        return LLMExplanation(**parsed), trace
+
