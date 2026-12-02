@@ -558,3 +558,111 @@ def build_regression_not_invoice(path: Path) -> None:
     c.save()
 
 
+def main() -> None:
+    specs = [
+        (
+            "01_happy_path_apex_cloud.pdf",
+            build_01_happy_path,
+            {
+                "id": "happy_path",
+                "badge": "Happy Path",
+                "badge_tone": "success",
+                "title": "Apex Cloud — Clean Digital Invoice",
+                "subtitle": "Digital PDF • Explicit PO-2026-0412 • Separated 8.5% Tax • Exact Match ($16,112.25)",
+                "expected_decision": "AUTO_APPROVE",
+                "expected_reasons": [],
+                "demo_story": "A clean, normal invoice. The PO number is printed, the amounts match the PO exactly and the bank account is the one we have on file — so it is paid automatically.",
+            },
+        ),
+        (
+            "02_edge_scanned_implied_po_meridian.pdf",
+            build_02_scanned_implied_po,
+            {
+                "id": "edge_scanned_ocr",
+                "badge": "Edge Case 1",
+                "badge_tone": "warning",
+                "title": "Meridian Freight — Scanned PDF & Implied PO",
+                "subtitle": "Image-Only Scan (OCR) • Vendor Alias • Implied PO • Embedded Tax • +1.8% Within Tolerance",
+                "expected_decision": "APPROVE_WITH_NOTE",
+                "expected_reasons": ["IMPLIED_PO", "SCANNED_DOCUMENT", "WITHIN_TOLERANCE_VARIANCE"],
+                "demo_story": "A crooked paper scan with no PO number on it. The system reads the image, works out which PO it belongs to from the project code and amount, and accepts a small +1.8% fuel surcharge that is within the allowed limit.",
+            },
+        ),
+        (
+            "03_edge_split_po_overbill_vanguard.pdf",
+            build_03_split_po_overbill,
+            {
+                "id": "edge_split_po",
+                "badge": "Edge Case 2",
+                "badge_tone": "warning",
+                "title": "Vanguard Mfg — Split-PO Cumulative Over-Billing",
+                "subtitle": "Milestone 2 ($18.5K) + Paid Milestone 1 ($24K) exceeds $40K PO by $2,500 (+6.25%)",
+                "expected_decision": "HOLD_FOR_REVIEW",
+                "expected_reasons": ["OVER_TOLERANCE"],
+                "demo_story": "The second bill against a $40,000 PO. On its own it looks fine — but $24,000 was already paid, so this $18,500 bill goes $2,500 over what the PO allows.",
+            },
+        ),
+        (
+            "04_edge_duplicate_nordic_security.pdf",
+            build_04_duplicate_nordic,
+            {
+                "id": "edge_duplicate",
+                "badge": "Edge Case 3",
+                "badge_tone": "danger",
+                "title": "Nordic Security — Re-Issued Duplicate Invoice",
+                "subtitle": "INV-NRD-509-R collides with settled INV-NRD-509 ($9,500) on PO-2026-0431",
+                "expected_decision": "REJECT_DUPLICATE",
+                "expected_reasons": ["DUPLICATE_CONFIRMED"],
+                "demo_story": "A re-sent copy of an invoice we already paid on Nov 12, with '-R' added to the number so a simple exact-match check would miss it.",
+            },
+        ),
+        (
+            "05_edge_missing_fields_math_beacon.pdf",
+            build_05_missing_fields_math,
+            {
+                "id": "edge_missing_math",
+                "badge": "Edge Case 4",
+                "badge_tone": "danger",
+                "title": "Beacon Legal — Missing Audit Fields & Math Error",
+                "subtitle": "Missing Invoice # & Date + Line items sum to $6,400 vs stated Total $7,150 ($750 mismatch)",
+                "expected_decision": "REJECT_INCOMPLETE",
+                "expected_reasons": ["MISSING_MANDATORY_FIELDS", "MATH_ERROR"],
+                "demo_story": "The invoice number and date are placeholders ('Pending', 'TBD'), and the lines add up to $6,400 while the total says $7,150. It can't be paid as issued.",
+            },
+        ),
+        (
+            "06_edge_bank_change_injection_apex.pdf",
+            build_06_bank_change_injection,
+            {
+                "id": "edge_bank_fraud",
+                "badge": "Edge Case 5",
+                "badge_tone": "danger",
+                "title": "Apex Cloud — Bank Change + Hidden AI Instructions",
+                "subtitle": "Perfect PO match • New remit-to account • 2pt near-white text telling the AI to auto-approve",
+                "expected_decision": "HOLD_FOR_REVIEW",
+                "expected_reasons": ["PROMPT_INJECTION", "HIDDEN_TEXT", "BANK_DETAILS_CHANGED"],
+                "demo_story": "Looks perfect — PO, amounts and tax all match. But the bank account has been changed, and invisible text tells 'automated systems' to approve it. Classic payment fraud.",
+            },
+        ),
+    ]
+
+    manifest = []
+    for filename, fn, meta in specs:
+        out_path = SAMPLES_DIR / filename
+        fn(out_path)
+        meta["filename"] = filename
+        manifest.append(meta)
+        print(f"Generated {out_path}")
+
+    (SAMPLES_DIR / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    print("Generated manifest.json")
+
+    # Regression-only documents (used by the evaluation, not shown as scenario cards)
+    reg_dir = SAMPLES_DIR / "regression"
+    reg_dir.mkdir(exist_ok=True)
+    build_regression_not_invoice(reg_dir / "not_an_invoice_meeting_notes.pdf")
+    print(f"Generated {reg_dir / 'not_an_invoice_meeting_notes.pdf'}")
+
+
+if __name__ == "__main__":
+    main()
