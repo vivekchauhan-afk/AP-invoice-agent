@@ -122,3 +122,35 @@ def run_evaluation(pause_s: float = 15.0, on_progress: Optional[Callable[[int, i
     return report
 
 
+def load_results() -> Optional[dict[str, Any]]:
+    if RESULTS_PATH.exists():
+        return json.loads(RESULTS_PATH.read_text(encoding="utf-8"))
+    return None
+
+
+def eval_state() -> dict[str, Any]:
+    with _lock:
+        return dict(_state)
+
+
+def start_background_eval() -> bool:
+    with _lock:
+        if _state["status"] == "running":
+            return False
+        _state.update(status="running", progress=0, total=0, current=None, error=None)
+
+    def progress(i: int, n: int, name: str) -> None:
+        with _lock:
+            _state.update(progress=i, total=n, current=name)
+
+    def worker() -> None:
+        try:
+            run_evaluation(on_progress=progress)
+            with _lock:
+                _state.update(status="idle", current=None)
+        except Exception as exc:  # noqa: BLE001
+            with _lock:
+                _state.update(status="error", error=f"{type(exc).__name__}: {exc}")
+
+    threading.Thread(target=worker, daemon=True).start()
+    return True
