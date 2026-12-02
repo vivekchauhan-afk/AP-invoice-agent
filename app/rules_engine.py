@@ -385,3 +385,23 @@ def verify_completeness_and_math(
     return math_ver, checks
 
 
+def _dup_rule(res: DuplicateCheckResult, status: str) -> RuleCheck:
+    return RuleCheck(
+        rule_id="RULE-DUP-01",
+        rule_name="Not a duplicate",
+        category="duplicate",
+        status=status,  # type: ignore[arg-type]
+        summary=res.reason,
+        details=res.model_dump(),
+    )
+
+
+def _days_apart(a: Optional[str], b: Optional[str]) -> Optional[int]:
+    try:
+        d1 = datetime.strptime(str(a)[:10], "%Y-%m-%d")
+        d2 = datetime.strptime(str(b)[:10], "%Y-%m-%d")
+        return abs((d1 - d2).days)
+    except (TypeError, ValueError):
+        return None
+
+
