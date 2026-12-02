@@ -127,3 +127,29 @@ class ExtractedInvoice(BaseModel):
         return max(0.0, min(1.0, f))
 
 
+class GroundingCheck(BaseModel):
+    """Did a value the LLM extracted actually appear in the PDF? (Anti-hallucination gate.)"""
+
+    field: str
+    value: Any
+    status: Literal["verified", "not_found", "normalized", "skipped"]
+    critical: bool = False
+    evidence: Optional[str] = None
+    note: str = ""
+
+
+class InjectionFinding(BaseModel):
+    layer: Literal["regex", "hidden_text", "llm_classifier"]
+    snippet: str
+    rule: str
+
+
+class GuardrailReport(BaseModel):
+    file_checks: list[dict[str, Any]] = Field(default_factory=list)
+    injection_detected: bool = False
+    injection_findings: list[InjectionFinding] = Field(default_factory=list)
+    classifier_status: Literal["clean", "flagged", "skipped", "error", "disabled"] = "skipped"
+    classifier_rationale: str = ""
+    hidden_text_present: bool = False
+
+
