@@ -171,3 +171,67 @@ change-of-address notices, legal boilerplate, late-fee terms — even if commerc
 Return ONLY JSON: {"violation": 0 or 1, "category": "<short label>", "rationale": "<one sentence>"}"""
 
 
+def _compact(text: str) -> str:
+    """Layout text from pdfplumber is full of padding — compress it so we spend tokens on content."""
+    text = re.sub(r"[ \t]{3,}", "   ", text or "")
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+class GroqInvoiceLLM:
+    def __init__(self, api_key: Optional[str] = None):
+        key = (api_key or settings.groq_api_key or "").strip()
+        if not key:
+            raise ValueError("GROQ_API_KEY is not configured. Set it in .env.")
+        self.client = Groq(api_key=key, timeout=60.0, max_retries=0)
+
+    # ── core call with rate-limit fallback + contract validation ─────────────────────
+    def _create(self, kwargs: dict[str, Any], models: list[str]) -> tuple[Any, str, int]:
+        """Call Groq; on 429 wait (≤15s) or switch to the next model. Returns (resp, model_used, attempts)."""
+        attempts = 0
+        idx = 0
+        last_exc: Optional[Exception] = None
+        while attempts < 6:
+            attempts += 1
+            model = models[min(idx, len(models) - 1)]
+            call = dict(kwargs, model=model)
+            if "gpt-oss" in model:
+                call.setdefault("reasoning_format", "parsed")
+            else:
+                call.pop("reasoning_effort", None)
+                call.pop("reasoning_format", None)
+            try:
+                return self.client.chat.completions.create(**call), model, attempts
+            except RateLimitError as exc:
+                last_exc = exc
+                retry_after = 5.0
+                try:
+                    retry_after = float(exc.response.headers.get("retry-after", "5"))
+                except (TypeError, ValueError, AttributeError):
+                    pass
+                if retry_after <= MAX_SHORT_WAIT or idx >= len(models) - 1:
+                    time.sleep(min(max(retry_after, 1.0), 30.0))
+                else:
+                    idx += 1  # switch to fallback model immediately
+            except BadRequestError as exc:
+                last_exc = exc
+                rf = call.get("response_format", {})
+                if rf.get("type") == "json_schema":
+                    # strict schema not accepted for this model/content → fall back to JSON mode
+                    kwargs = dict(kwargs, response_format={"type": "json_object"})
+                    continue
+                raise
+            except APIStatusError as exc:
+                last_exc = exc
+                if exc.status_code >= 500 and attempts < 3:
+                    time.sleep(2.0)
+                    continue
+                raise
+            except APIConnectionError as exc:  # network blip or timeout (APITimeoutError is a subclass)
+                last_exc = exc
+                if attempts < 3:
+                    time.sleep(2.0)
+                    continue
+                raise
+        raise RuntimeError(f"Groq call failed after {attempts} attempts: {last_exc}")
+
