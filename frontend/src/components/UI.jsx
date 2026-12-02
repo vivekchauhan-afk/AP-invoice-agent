@@ -88,3 +88,29 @@ export function ScoreBar({ value, width = 90 }) {
   );
 }
 
+export function Empty({ icon: Icon = Inbox, title, children }) {
+  return (
+    <div className="empty">
+      <Icon size={32} />
+      <div style={{ fontWeight: 600, color: "var(--text-2)" }}>{title}</div>
+      {children && <div className="small" style={{ marginTop: 4 }}>{children}</div>}
+    </div>
+  );
+}
+
+export function Card({ title, sub, actions, children, pad = true, className = "" }) {
+  return (
+    <section className={`card ${className}`}>
+      {(title || actions) && (
+        <div className="card-head">
+          <div>
+            {title && <h2>{title}</h2>}
+            {sub && <div className="sub">{sub}</div>}
+          </div>
+          {actions}
+        </div>
+      )}
+      <div className={pad ? "card-pad" : ""}>{children}</div>
+    </section>
+  );
+}
