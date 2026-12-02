@@ -316,3 +316,14 @@ def review(run_id: str, body: ReviewAction, user: CurrentUser = Depends(require_
     return updated
 
 
+# ── rules (reviewer only) ─────────────────────────────────────────────────────────
+@app.get("/api/settings/rules", dependencies=ADMIN_ONLY)
+def get_rules():
+    return db.get_rules_config().model_dump()
+
+
+@app.put("/api/settings/rules", dependencies=ADMIN_ONLY)
+def put_rules(payload: BusinessRulesConfig):
+    return db.save_rules_config(payload).model_dump()
+
+
