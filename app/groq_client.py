@@ -91,3 +91,28 @@ INVOICE_EXTRACTION_SCHEMA = {
     },
 }
 
+EXPLANATION_SCHEMA = {
+    "name": "decision_explanation",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "properties": {
+            "executive_summary": {"type": "string"},
+            "reasoning_bullets": {"type": "array", "items": {"type": "string"}},
+            "recommended_next_action": {"type": "string"},
+            "communication_draft": {
+                "type": ["object", "null"],
+                "properties": {
+                    "recipient": {"type": "string"},
+                    "subject": {"type": "string"},
+                    "body": {"type": "string"},
+                },
+                "required": ["recipient", "subject", "body"],
+                "additionalProperties": False,
+            },
+        },
+        "required": ["executive_summary", "reasoning_bullets", "recommended_next_action", "communication_draft"],
+        "additionalProperties": False,
+    },
+}
+
