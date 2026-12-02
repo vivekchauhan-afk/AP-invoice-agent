@@ -61,3 +61,25 @@ class Settings(BaseSettings):
         return path
 
 
+class BusinessRulesConfig(BaseModel):
+    """Configurable AP policy. Every threshold the decision depends on lives here."""
+
+    # Tolerance: a variance passes only if it is within BOTH limits
+    # (defaults are written as `default=` so editors/type checkers see these fields as optional)
+    price_tolerance_percent: float = Field(default=2.5, ge=0, le=50)
+    price_tolerance_amount: float = Field(default=250.0, ge=0)
+    math_rounding_tolerance: float = Field(default=0.05, ge=0, le=5)
+    duplicate_window_days: int = Field(default=30, ge=0, le=365)
+    require_approved_vendor: bool = True
+    allow_implied_po_matching: bool = True
+    auto_approve_max_amount: float = Field(default=50000.0, ge=0)
+    # Implied-PO matching (deterministic weighted score, 0..1)
+    po_match_min_score: float = Field(default=0.70, ge=0, le=1)
+    po_match_min_gap: float = Field(default=0.15, ge=0, le=1)
+    # Guardrails
+    enable_llm_injection_classifier: bool = True
+    groq_model: str = "openai/gpt-oss-120b"
+    groq_reasoning_effort: str = "medium"
+
+
+settings = Settings()
