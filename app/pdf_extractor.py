@@ -60,3 +60,48 @@ def _deskew_image(bgr_img: np.ndarray) -> tuple[np.ndarray, float]:
     return rotated, round(float(angle), 2)
 
 
+def _group_ocr_lines(ocr_result: list) -> tuple[str, Optional[float]]:
+    """Sort RapidOCR bounding boxes into visual reading rows (top-to-bottom, left-to-right)."""
+    if not ocr_result:
+        return "", None
+
+    items = []
+    confs = []
+    for entry in ocr_result:
+        box, text, conf = entry[0], str(entry[1]).strip(), float(entry[2])
+        if not text:
+            continue
+        ys = [pt[1] for pt in box]
+        xs = [pt[0] for pt in box]
+        y_center = sum(ys) / len(ys)
+        y_height = max(ys) - min(ys)
+        x_min = min(xs)
+        items.append((y_center, x_min, y_height, text))
+        confs.append(conf)
+
+    if not items:
+        return "", None
+
+    items.sort(key=lambda t: (t[0], t[1]))
+    median_h = float(np.median([t[2] for t in items])) if items else 16.0
+    row_threshold = max(10.0, median_h * 0.65)
+
+    rows: list[list[tuple[float, float, float, str]]] = []
+    current_row: list[tuple[float, float, float, str]] = [items[0]]
+    current_y = items[0][0]
+
+    for item in items[1:]:
+        if abs(item[0] - current_y) <= row_threshold:
+            current_row.append(item)
+            current_y = sum(x[0] for x in current_row) / len(current_row)
+        else:
+            rows.append(sorted(current_row, key=lambda t: t[1]))
+            current_row = [item]
+            current_y = item[0]
+    rows.append(sorted(current_row, key=lambda t: t[1]))
+
+    lines = ["   ".join(token[3] for token in row) for row in rows]
+    avg_conf = round(sum(confs) / len(confs), 3) if confs else None
+    return "\n".join(lines), avg_conf
+
+
