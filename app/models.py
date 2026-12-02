@@ -224,3 +224,26 @@ class DuplicateCheckResult(BaseModel):
     reason: str = ""
 
 
+class LLMExplanation(BaseModel):
+    """Contract for the explanation LLM. It writes prose; it never decides."""
+
+    executive_summary: str
+    reasoning_bullets: list[str] = Field(default_factory=list)
+    recommended_next_action: str
+    communication_draft: Optional[dict[str, str]] = None
+
+
+class FinalDecision(BaseModel):
+    decision: DecisionCode
+    decision_label: str
+    severity: Literal["success", "warning", "danger"]
+    reason_codes: list[str] = Field(default_factory=list)
+    executive_summary: str
+    reasoning_bullets: list[str] = Field(default_factory=list)
+    recommended_next_action: str
+    explanation_source: Literal["llm_verified", "template"] = "template"
+    financial_summary: dict[str, Any] = Field(default_factory=dict)
+    erp_voucher_payload: Optional[dict[str, Any]] = None
+    communication_draft: Optional[dict[str, Any]] = None
+
+
