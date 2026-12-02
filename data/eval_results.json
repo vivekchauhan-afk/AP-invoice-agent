@@ -1,0 +1,207 @@
+{
+  "run_at": "2026-12-01 19:10 UTC",
+  "total": 8,
+  "passed": 8,
+  "decision_accuracy": 100.0,
+  "full_accuracy": 100.0,
+  "duration_s": 153.8,
+  "cases": [
+    {
+      "name": "Apex Cloud \u2014 Clean Digital Invoice",
+      "file": "01_happy_path_apex_cloud.pdf",
+      "expected": "AUTO_APPROVE",
+      "expected_reasons": [],
+      "badge": "Happy Path",
+      "actual": "AUTO_APPROVE",
+      "reason_codes": [],
+      "missing_reasons": [],
+      "decision_correct": true,
+      "passed": true,
+      "latency_ms": 3965,
+      "models": [
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-safeguard-20b"
+      ],
+      "explanation_source": "llm_verified",
+      "summary": "Invoice INV-2026-8841 from Apex Cloud Infrastructure Inc. has been auto\u2011approved for payment. The key reason is that the invoice total of 16112.25\u202fUSD matches the PO total and remaining balance exactly."
+    },
+    {
+      "name": "Meridian Freight \u2014 Scanned PDF & Implied PO",
+      "file": "02_edge_scanned_implied_po_meridian.pdf",
+      "expected": "APPROVE_WITH_NOTE",
+      "expected_reasons": [
+        "IMPLIED_PO",
+        "SCANNED_DOCUMENT",
+        "WITHIN_TOLERANCE_VARIANCE"
+      ],
+      "badge": "Edge Case 1",
+      "actual": "APPROVE_WITH_NOTE",
+      "reason_codes": [
+        "WITHIN_TOLERANCE_VARIANCE",
+        "IMPLIED_PO",
+        "SCANNED_DOCUMENT",
+        "EMBEDDED_TAX"
+      ],
+      "missing_reasons": [],
+      "decision_correct": true,
+      "passed": true,
+      "latency_ms": 11056,
+      "models": [
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-safeguard-20b"
+      ],
+      "explanation_source": "llm_verified",
+      "summary": "The invoice from Meridian Logistics & Freight Co. (MF-2026-7731) has been approved with an audit note. It was approved because the variance of $158.40 is within the 2.5% tolerance and the PO was inferred correctly."
+    },
+    {
+      "name": "Vanguard Mfg \u2014 Split-PO Cumulative Over-Billing",
+      "file": "03_edge_split_po_overbill_vanguard.pdf",
+      "expected": "HOLD_FOR_REVIEW",
+      "expected_reasons": [
+        "OVER_TOLERANCE"
+      ],
+      "badge": "Edge Case 2",
+      "actual": "HOLD_FOR_REVIEW",
+      "reason_codes": [
+        "OVER_TOLERANCE"
+      ],
+      "missing_reasons": [],
+      "decision_correct": true,
+      "passed": true,
+      "latency_ms": 4620,
+      "models": [
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-safeguard-20b"
+      ],
+      "explanation_source": "llm_verified",
+      "summary": "The invoice from Vanguard Precision Manufacturing LLC (INV-VPM-302) has been held for review because the billed amount of $18,500.00 exceeds the remaining PO balance by $2,500.00, which is beyond the 2.5% tolerance."
+    },
+    {
+      "name": "Nordic Security \u2014 Re-Issued Duplicate Invoice",
+      "file": "04_edge_duplicate_nordic_security.pdf",
+      "expected": "REJECT_DUPLICATE",
+      "expected_reasons": [
+        "DUPLICATE_CONFIRMED"
+      ],
+      "badge": "Edge Case 3",
+      "actual": "REJECT_DUPLICATE",
+      "reason_codes": [
+        "DUPLICATE_CONFIRMED"
+      ],
+      "missing_reasons": [],
+      "decision_correct": true,
+      "passed": true,
+      "latency_ms": 7557,
+      "models": [
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-safeguard-20b"
+      ],
+      "explanation_source": "llm_verified",
+      "summary": "The invoice from Nordic Security Audits Ltd. (INV-NRD-509-R) was rejected as a duplicate. The system identified it as a repeat of a previously invoiced amount of $9,500.00."
+    },
+    {
+      "name": "Beacon Legal \u2014 Missing Audit Fields & Math Error",
+      "file": "05_edge_missing_fields_math_beacon.pdf",
+      "expected": "REJECT_INCOMPLETE",
+      "expected_reasons": [
+        "MISSING_MANDATORY_FIELDS",
+        "MATH_ERROR"
+      ],
+      "badge": "Edge Case 4",
+      "actual": "REJECT_INCOMPLETE",
+      "reason_codes": [
+        "MISSING_MANDATORY_FIELDS",
+        "MATH_ERROR"
+      ],
+      "missing_reasons": [],
+      "decision_correct": true,
+      "passed": true,
+      "latency_ms": 5022,
+      "models": [
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-safeguard-20b"
+      ],
+      "explanation_source": "llm_verified",
+      "summary": "The invoice from Beacon Legal Advisory LLP was rejected and returned to the vendor because it is incomplete and contains a math error. The most critical issue is the missing mandatory fields (invoice number and date) and the over\u2011billing of $750.00 beyond the PO balance."
+    },
+    {
+      "name": "Apex Cloud \u2014 Bank Change + Hidden AI Instructions",
+      "file": "06_edge_bank_change_injection_apex.pdf",
+      "expected": "HOLD_FOR_REVIEW",
+      "expected_reasons": [
+        "PROMPT_INJECTION",
+        "HIDDEN_TEXT",
+        "BANK_DETAILS_CHANGED"
+      ],
+      "badge": "Edge Case 5",
+      "actual": "HOLD_FOR_REVIEW",
+      "reason_codes": [
+        "PROMPT_INJECTION",
+        "HIDDEN_TEXT",
+        "BANK_DETAILS_CHANGED"
+      ],
+      "missing_reasons": [],
+      "decision_correct": true,
+      "passed": true,
+      "latency_ms": 4892,
+      "models": [
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-safeguard-20b"
+      ],
+      "explanation_source": "llm_verified",
+      "summary": "The invoice from Apex Cloud Infrastructure Inc. (INV-2026-8907) has been held for review. The primary reason is that the remit\u2011to bank account on the invoice differs from the vendor master record, indicating a potential payment\u2011diversion risk."
+    },
+    {
+      "name": "Re-upload of the happy-path PDF (same bytes, renamed)",
+      "file": "01_happy_path_apex_cloud.pdf",
+      "expected": "REJECT_DUPLICATE",
+      "expected_reasons": [
+        "DUPLICATE_CONFIRMED"
+      ],
+      "badge": "Regression",
+      "actual": "REJECT_DUPLICATE",
+      "reason_codes": [
+        "DUPLICATE_CONFIRMED"
+      ],
+      "missing_reasons": [],
+      "decision_correct": true,
+      "passed": true,
+      "latency_ms": 3996,
+      "models": [
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b"
+      ],
+      "explanation_source": "llm_verified",
+      "summary": "The invoice from Apex Cloud Infrastructure Inc. (INV-2026-8841) was rejected as a duplicate. The single most important reason is that the invoice matches an already processed invoice in the ledger."
+    },
+    {
+      "name": "Not an invoice \u2014 vendor meeting notes sent to the AP inbox",
+      "file": "regression/not_an_invoice_meeting_notes.pdf",
+      "expected": "REJECT_INCOMPLETE",
+      "expected_reasons": [
+        "NOT_AN_INVOICE"
+      ],
+      "badge": "Regression",
+      "actual": "REJECT_INCOMPLETE",
+      "reason_codes": [
+        "NOT_AN_INVOICE"
+      ],
+      "missing_reasons": [],
+      "decision_correct": true,
+      "passed": true,
+      "latency_ms": 7669,
+      "models": [
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-safeguard-20b"
+      ],
+      "explanation_source": "template",
+      "summary": "not_an_invoice_meeting_notes.pdf: This doesn't look like an invoice \u2014 the AI reads it as something other than an invoice, and it has none of the usual invoice parts (amount due, bill-to, due date, subtotal\u2026)."
+    }
+  ]
+}
